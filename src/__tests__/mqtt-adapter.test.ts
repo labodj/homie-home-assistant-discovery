@@ -81,6 +81,26 @@ const buildDescription = (): string =>
   });
 
 describe("mqtt adapter", () => {
+  it("closes a failed subscription and allows a fresh concurrent start", async () => {
+    const first = new FakeMqttClient();
+    const second = new FakeMqttClient();
+    jest.spyOn(first, "subscribeAsync").mockRejectedValueOnce(new Error("denied"));
+    const end = jest.spyOn(first, "endAsync");
+    const factory = jest.fn().mockResolvedValueOnce(first).mockResolvedValue(second);
+    const adapter = new HomieHaDiscoveryMqttBridge({
+      brokerUrl: "mqtt://localhost",
+      clientFactory: factory,
+    });
+    try {
+      await expect(adapter.start()).rejects.toThrow("denied");
+      expect(end).toHaveBeenCalledTimes(1);
+      await Promise.all([adapter.start(), adapter.start()]);
+      expect(factory).toHaveBeenCalledTimes(2);
+    } finally {
+      await adapter.stop();
+    }
+  });
+
   it("builds the MQTT subscription map for enabled Homie versions", () => {
     expect(
       buildHomieMqttSubscriptions({

@@ -33,6 +33,7 @@ interface PendingPublication {
 
 interface V5DeviceState {
   description?: NormalizedHomieDevice;
+  retryPublication?: boolean;
   attributes: Map<string, NormalizedHomieProperty>;
   deviceMetadata: Partial<Pick<NormalizedHomieDevice, "firmwareName" | "mac" | "swVersion">>;
 }
@@ -399,6 +400,8 @@ export class HomieHaDiscoveryBridge {
     let discarded = 0;
     for (const topic of targets) {
       if (this.pendingPublications.delete(topic)) {
+        const state = this.v5Devices.get(topic);
+        if (state) state.retryPublication = true;
         discarded += 1;
       }
     }
@@ -477,7 +480,7 @@ export class HomieHaDiscoveryBridge {
       if (!parsedDescription.ok) {
         // A valid v5 document with zero usable properties is authoritative: if HA discovery
         // was already published, retained configs must be removed instead of left stale.
-        if (parsedDescription.shouldCleanup && this.publicationState.has(parsedTopic.baseTopic)) {
+        if (parsedDescription.shouldCleanup) {
           messages.push(...this.cleanupDevice(parsedTopic.baseTopic, parsedTopic.deviceId, logs));
         }
         return { messages, warnings, logs };
@@ -513,7 +516,7 @@ export class HomieHaDiscoveryBridge {
         parsedTopic.suffix,
         payload,
       );
-      if (changed) {
+      if (changed || this.v5Devices.get(parsedTopic.baseTopic)?.retryPublication) {
         messages.push(...this.publishV5Device(parsedTopic.baseTopic, logs));
       }
       return { messages, warnings, logs };
@@ -527,16 +530,14 @@ export class HomieHaDiscoveryBridge {
         payload,
       );
       warnings.push(...legacyUpdate.warnings);
-      if (legacyUpdate.device) {
-        if (this.enabledVersions.has(legacyUpdate.device.majorVersion)) {
-          messages.push(...this.publishDevice(legacyUpdate.device, logs));
-        } else if (this.publicationState.has(parsedTopic.baseTopic)) {
-          messages.push(...this.cleanupDevice(parsedTopic.baseTopic, parsedTopic.deviceId, logs));
-        }
-      } else if (this.publicationState.has(parsedTopic.baseTopic)) {
-        // Legacy metadata arrives topic-by-topic. Once a published model becomes incomplete
-        // or unsupported, the safest retained MQTT behavior is to delete the HA discovery.
-        messages.push(...this.cleanupDevice(parsedTopic.baseTopic, parsedTopic.deviceId, logs));
+      if (legacyUpdate.device && this.enabledVersions.has(legacyUpdate.device.majorVersion)) {
+        messages.push(...this.publishDevice(legacyUpdate.device, logs));
+      } else {
+        // Legacy fields arrive independently. Keep the other fields through a tombstone
+        // or version change so the device can recover when that field is restored.
+        messages.push(...this.withdrawDiscovery(parsedTopic.baseTopic, parsedTopic.deviceId));
+        if (messages.length)
+          logs.push(`Removed Home Assistant discovery for '${parsedTopic.deviceId}'.`);
       }
     }
 
@@ -547,6 +548,10 @@ export class HomieHaDiscoveryBridge {
   public removeDevice(baseTopic: string, deviceId: string): DiscoveryMessage[] {
     this.legacyCollector.removeDevice(baseTopic);
     this.v5Devices.delete(baseTopic);
+    return this.withdrawDiscovery(baseTopic, deviceId);
+  }
+
+  private withdrawDiscovery(baseTopic: string, deviceId: string): DiscoveryMessage[] {
     const state = this.publicationState.get(baseTopic);
     this.pendingPublications.delete(baseTopic);
     const messages = state?.lastComponentPlatforms
@@ -611,12 +616,18 @@ export class HomieHaDiscoveryBridge {
       return hadAttribute;
     }
 
+    const datatype = inferAttributeDatatype(payload);
+    if (
+      state.attributes.get(key)?.datatype === datatype &&
+      (!metadataKey || state.deviceMetadata[metadataKey] === payload.trim())
+    ) {
+      return false;
+    }
     if (metadataKey) {
       state.deviceMetadata[metadataKey] = payload.trim();
     }
 
     const objectId = toDiagnosticObjectId(suffix);
-    const datatype = inferAttributeDatatype(payload);
     const stateTopic = `${baseTopic}/${suffix.join("/")}`;
     state.attributes.set(key, {
       deviceId,
@@ -646,6 +657,7 @@ export class HomieHaDiscoveryBridge {
       return [];
     }
 
+    state.retryPublication = false;
     const attributes = [
       ...buildV5DescriptionDiagnostics(state.description),
       ...Array.from(state.attributes.values()),

@@ -72,6 +72,7 @@ export class HomieHaDiscoveryMqttBridge {
   private readonly homieDomain: string;
   private readonly legacyRoot: string;
   private client: MqttBridgeClient | null = null;
+  private lifecycle: Promise<void> = Promise.resolve();
   private messageQueue: Promise<void> = Promise.resolve();
   private readonly metrics: HomieHaDiscoveryMqttMetrics = {
     messagesReceived: 0,
@@ -99,7 +100,17 @@ export class HomieHaDiscoveryMqttBridge {
   }
 
   /** Connect to the broker and subscribe to the configured Homie metadata topics. */
-  public async start(): Promise<void> {
+  public start(): Promise<void> {
+    return this.runLifecycle(() => this.connect());
+  }
+
+  private runLifecycle(operation: () => Promise<void>): Promise<void> {
+    const next = this.lifecycle.then(operation);
+    this.lifecycle = next.catch(() => undefined);
+    return next;
+  }
+
+  private async connect(): Promise<void> {
     if (this.client) {
       return;
     }
@@ -107,6 +118,7 @@ export class HomieHaDiscoveryMqttBridge {
     const client = await this.clientFactory(this.options.brokerUrl, this.options.mqttOptions);
     this.client = client;
     client.on("message", (topic, payload, packet) => {
+      if (this.client !== client) return;
       if (typeof topic !== "string") {
         return;
       }
@@ -135,13 +147,20 @@ export class HomieHaDiscoveryMqttBridge {
     });
 
     client.on("connect", () => {
+      if (this.client !== client) return;
       this.enqueueTask(() => this.handleConnected());
     });
     client.on("reconnect", () => {
+      if (this.client !== client) return;
       this.metrics.reconnects += 1;
     });
 
-    await this.subscribeHomieTopics();
+    try {
+      await this.subscribeHomieTopics();
+    } catch (error) {
+      await this.disconnect();
+      throw error;
+    }
   }
 
   public getMetrics(): HomieHaDiscoveryMqttMetrics {
@@ -149,7 +168,11 @@ export class HomieHaDiscoveryMqttBridge {
   }
 
   /** Drain queued messages and close the MQTT client. */
-  public async stop(): Promise<void> {
+  public stop(): Promise<void> {
+    return this.runLifecycle(() => this.disconnect());
+  }
+
+  private async disconnect(): Promise<void> {
     await this.flush();
     const client = this.client;
     this.client = null;

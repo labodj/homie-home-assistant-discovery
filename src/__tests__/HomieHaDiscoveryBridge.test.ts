@@ -792,6 +792,30 @@ describe("HomieHaDiscoveryBridge", () => {
     ).toEqual([]);
   });
 
+  it("retries discarded diagnostics while ignoring same-type telemetry after commit", () => {
+    const bridge = new HomieHaDiscoveryBridge({ autoApply: false });
+    const base = "homie/5/kitchen";
+    bridge.ingest({
+      topic: base + "/$description",
+      payload: buildDescription({ state: { datatype: "boolean" } }),
+    });
+    bridge.commit(base);
+    const topic = base + "/$stats/test";
+    const send = (payload: string) => bridge.ingest({ topic, payload }).messages;
+    expect(send("100").length).toBeGreaterThan(0);
+    expect(bridge.discard(base)).toBe(1);
+    expect(send("101").length).toBeGreaterThan(0);
+    bridge.commit(base);
+    expect(send("102")).toEqual([]);
+    expect(send("false").length).toBeGreaterThan(0);
+    bridge.commit(base);
+    expect(send("").length).toBeGreaterThan(0);
+    bridge.discard(base);
+    expect(send("").length).toBeGreaterThan(0);
+    bridge.commit(base);
+    expect(send("")).toEqual([]);
+  });
+
   it("removes observed v5 attribute diagnostics when retained attributes are deleted", () => {
     const bridge = new HomieHaDiscoveryBridge();
     bridge.ingest({
@@ -975,6 +999,42 @@ describe("HomieHaDiscoveryBridge", () => {
     expect(result.warnings).toEqual([
       "Ignored invalid legacy Homie property list entry 'bad_property' for 'legacy/relay'.",
     ]);
+  });
+
+  it("restores a legacy device when the missing attribute returns", () => {
+    const bridge = new HomieHaDiscoveryBridge();
+    for (const [suffix, payload] of [
+      ["$homie", "4.0.0"],
+      ["$nodes", "relay"],
+      ["relay/$properties", "power"],
+      ["relay/power/$datatype", "boolean"],
+    ]) {
+      bridge.ingest({ topic: "homie/legacy/" + suffix, payload });
+    }
+    const topic = "homie/legacy/relay/power/$datatype";
+    expect(bridge.ingest({ topic, payload: "" }).messages).toContainEqual(
+      expect.objectContaining({ payload: "" }),
+    );
+    expect(bridge.ingest({ topic, payload: "boolean" }).messages).toContainEqual(
+      expect.objectContaining({ payload: expect.any(Object) }),
+    );
+  });
+
+  it("cancels uncommitted discovery when a model becomes incomplete", () => {
+    const bridge = new HomieHaDiscoveryBridge({ autoApply: false });
+    const send = (suffix: string, payload: string) =>
+      bridge.ingest({ topic: "homie/legacy/" + suffix, payload });
+    for (const [suffix, payload] of [
+      ["$homie", "4.0.0"],
+      ["$nodes", "relay"],
+      ["relay/$properties", "power"],
+    ])
+      send(suffix, payload);
+    expect(send("relay/power/$datatype", "boolean").messages.length).toBeGreaterThan(0);
+    expect(send("relay/power/$datatype", "").messages).toEqual([]);
+    expect(bridge.commit()).toBe(0);
+    expect(bridge.reseed()).toEqual([]);
+    expect(send("relay/power/$datatype", "boolean").messages.length).toBeGreaterThan(0);
   });
 
   it("clears collected legacy Homie metadata on reset", () => {
