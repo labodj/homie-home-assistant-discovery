@@ -195,7 +195,7 @@ const KNOWN_DIAGNOSTIC_METADATA: Record<
   "$stats/uptimewifi": {
     propertyName: "WiFi Uptime",
     objectId: "wifi_uptime",
-    icon: "mdi:wifi-clock",
+    icon: "mdi:wifi",
     deviceClass: "duration",
     unit: "s",
     stateClass: "measurement",
@@ -203,7 +203,7 @@ const KNOWN_DIAGNOSTIC_METADATA: Record<
   "$stats/uptimemqtt": {
     propertyName: "MQTT Uptime",
     objectId: "mqtt_uptime",
-    icon: "mdi:network-outline-clock",
+    icon: "mdi:lan-connect",
     deviceClass: "duration",
     unit: "s",
     stateClass: "measurement",
@@ -283,7 +283,7 @@ const KNOWN_DIAGNOSTIC_METADATA: Record<
   "$implementation/ota/enabled": {
     propertyName: "OTA Enabled",
     objectId: "ota_enabled",
-    icon: "mdi:cellphone-arrow-down-cog",
+    icon: "mdi:update",
   },
 };
 
@@ -346,7 +346,7 @@ const buildV5DescriptionDiagnostics = (
     objectId: "homie_extensions",
     propertyName: "Homie Extensions",
     datatype: "string",
-    icon: "mdi:extension",
+    icon: "mdi:puzzle",
     valueTemplate: "{{ value_json.extensions | default([]) | join(',') }}",
   });
 
