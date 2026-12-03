@@ -17,10 +17,11 @@ You can use it in three ways:
 
 ## Standalone CLI
 
-The minimal useful command is:
+Install Node.js with npm and use the address of a running broker. The examples
+use `npx`; a global installation also exposes the command directly on your PATH.
 
 ```bash
-homie-home-assistant-discovery --broker mqtt://localhost:1883
+npx homie-home-assistant-discovery --broker mqtt://localhost:1883
 ```
 
 With the defaults, the bridge subscribes to Homie metadata under `homie/#` and
@@ -33,7 +34,7 @@ attributes. Disable attribute diagnostics if you want the narrowest metadata
 subscriptions.
 
 ```bash
-homie-home-assistant-discovery \
+npx homie-home-assistant-discovery \
   --broker mqtt://broker.example.local:1883 \
   --homie-domain homie \
   --legacy-root homie \
@@ -115,7 +116,7 @@ repeated.
 For a username/password broker:
 
 ```bash
-homie-home-assistant-discovery \
+npx homie-home-assistant-discovery \
   --broker mqtt://broker.example.local:1883 \
   --username homie \
   --password homie
@@ -125,7 +126,7 @@ For TLS, use `mqtts://`, `tls://` or `wss://`. A private CA is a common
 production setup:
 
 ```bash
-homie-home-assistant-discovery \
+npx homie-home-assistant-discovery \
   --broker mqtts://broker.example.local:8883 \
   --mqtt-version 5 \
   --ca ./certs/ca.pem \
@@ -136,7 +137,7 @@ homie-home-assistant-discovery \
 For mutual TLS, also provide the client certificate and key:
 
 ```bash
-homie-home-assistant-discovery \
+npx homie-home-assistant-discovery \
   --broker mqtts://broker.example.local:8883 \
   --ca ./certs/ca.pem \
   --cert ./certs/client.pem \
@@ -166,83 +167,20 @@ The `--boolean-platform` setting is not an enable/disable toggle. It only
 controls the fallback for commandable booleans when no rule or exact override
 selects something more specific.
 
-## A Commented Override Walkthrough
+## Use an Override File
 
-Comments are useful while learning the shape, but JSON files cannot contain
-comments. Treat this `jsonc` block as documentation, then remove comments in
-your actual override file.
+Save the [kitchen override example](../examples/discovery-overrides.json) in
+your working directory as `discovery-overrides.json`. Its device key matches
+`homie/5/kitchen-board`. Replace that key and the node IDs with the ones in
+your Homie description when using your own device.
 
-```jsonc
-{
-  // Shared identity applied before device-specific settings.
-  "deviceDefaults": {
-    // Home Assistant device object ID and discovery topic base.
-    "objectId": "home_{deviceId}",
-
-    // Stable Home Assistant device identifier.
-    "identifiers": ["homie:{baseTopic}"],
-  },
-
-  // For devices listed below, map named node "state" properties to lights.
-  "namedNodeState": {
-    // Default platform for those node/state entities.
-    "platform": "light",
-
-    // Stable unique_id/default entity ID base for each entity.
-    "objectId": "home_{deviceId}_{nodeId}",
-  },
-
-  // Per-device names and exceptions.
-  "devices": {
-    // Full Homie v5 base topic for one device.
-    "homie/5/kitchen-board": {
-      // Name shown for the Home Assistant device.
-      "name": "Kitchen board",
-
-      // Compact map from Homie node ID to Home Assistant entity name.
-      "nodeNames": {
-        // Simple case: ceiling/state becomes a light named "Ceiling light".
-        "ceiling": "Ceiling light",
-
-        // Exception: extractor/state should be a fan, not a light.
-        "extractor": {
-          "name": "Extractor fan",
-          "platform": "fan",
-        },
-      },
-    },
-  },
-}
+```bash
+npx homie-home-assistant-discovery --broker mqtt://localhost:1883 --overrides ./discovery-overrides.json
 ```
 
-Copyable JSON version:
-
-```json
-{
-  "deviceDefaults": {
-    "objectId": "home_{deviceId}",
-    "identifiers": ["homie:{baseTopic}"]
-  },
-  "namedNodeState": {
-    "platform": "light",
-    "objectId": "home_{deviceId}_{nodeId}"
-  },
-  "devices": {
-    "homie/5/kitchen-board": {
-      "name": "Kitchen board",
-      "nodeNames": {
-        "ceiling": "Ceiling light",
-        "extractor": {
-          "name": "Extractor fan",
-          "platform": "fan"
-        }
-      }
-    }
-  }
-}
-```
-
-For the full schema, read [Discovery overrides](OVERRIDES.md).
+With the example device, its retained discovery config is published on
+`homeassistant/device/home_kitchen_board/config`. See [Discovery overrides](OVERRIDES.md)
+for the mapping rules and field reference.
 
 ## Library API
 

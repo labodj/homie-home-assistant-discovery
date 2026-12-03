@@ -46,84 +46,18 @@ That example is intentionally short:
 - `extractor/state` becomes a fan named `Extractor fan`;
 - other unlisted nodes are left to the normal automatic mapper.
 
-## Commented Shape
+## Try the Shared Example
 
-JSON itself does not allow comments. The block below is `jsonc` for learning;
-remove the comments before using it as a real override file.
+Download [discovery-overrides.json](../examples/discovery-overrides.json).
+The CLI accepts the file with `--overrides ./discovery-overrides.json`; in
+Node-RED paste its contents into the discovery node's **Overrides** field.
+Both accept strict JSON.
 
-```jsonc
-{
-  // Defaults applied to every device before exact device overrides.
-  "deviceDefaults": {
-    // Device object ID used in the Home Assistant discovery topic.
-    "objectId": "home_{deviceId}",
-
-    // Stable Home Assistant device identifiers.
-    "identifiers": ["homie:{baseTopic}"],
-
-    // Optional fallback metadata.
-    "manufacturer": "Homie",
-    "model": "MQTT device",
-  },
-
-  // Shortcut for devices where the useful entity is node/state.
-  "namedNodeState": {
-    // The default platform for named commandable boolean state properties.
-    "platform": "light",
-
-    // Entity object ID template. This controls unique_id and default entity ID.
-    "objectId": "home_{deviceId}_{nodeId}",
-
-    // When true, only configured node/state entities are exposed for those devices.
-    "exclusive": true,
-  },
-
-  // Pattern rules. Later matching rules override earlier matching rules.
-  "rules": [
-    {
-      // Match every commandable boolean property under nodes named "garage-*".
-      "match": {
-        "nodeId": "garage-*",
-        "datatype": "boolean",
-        "settable": true,
-      },
-
-      // Make those matched properties switches unless a later rule or exact
-      // override says otherwise.
-      "platform": "switch",
-    },
-  ],
-
-  // Device-specific names and exceptions.
-  "devices": {
-    // Prefer the full base topic when different Homie roots may reuse an id.
-    "homie/5/kitchen-board": {
-      // Friendly Home Assistant device name.
-      "name": "Kitchen board",
-
-      // Compact node ID -> entity name or state override map.
-      "nodeNames": {
-        "ceiling": "Ceiling light",
-        "extractor": {
-          "name": "Extractor fan",
-          "platform": "fan",
-          "icon": "mdi:fan",
-        },
-      },
-
-      // Exact property override for one specific entity.
-      "properties": {
-        "temperature/value": {
-          "name": "Kitchen temperature",
-          "deviceClass": "temperature",
-          "unit": "°C",
-          "suggestedDisplayPrecision": 1,
-        },
-      },
-    },
-  },
-}
-```
+The example's `deviceDefaults` sets the device identity, `namedNodeState`
+supplies a common platform and entity ID, and the entry for
+`homie/5/kitchen-board` gives the extractor a fan platform and icon. For
+more detailed mappings, see [Mapping rules](#mapping-rules) and
+[Property overrides](#property-overrides).
 
 ## Mapping Priority
 

@@ -1,0 +1,25 @@
+{
+  "deviceDefaults": {
+    "objectId": "home_{deviceId}",
+    "identifiers": ["homie:{baseTopic}"],
+    "manufacturer": "Homie",
+    "model": "MQTT device"
+  },
+  "namedNodeState": {
+    "platform": "light",
+    "objectId": "home_{deviceId}_{nodeId}"
+  },
+  "devices": {
+    "homie/5/kitchen-board": {
+      "name": "Kitchen board",
+      "nodeNames": {
+        "ceiling": "Ceiling light",
+        "extractor": {
+          "name": "Extractor fan",
+          "platform": "fan",
+          "icon": "mdi:fan"
+        }
+      }
+    }
+  }
+}

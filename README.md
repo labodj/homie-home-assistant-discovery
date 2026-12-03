@@ -44,7 +44,7 @@ environment:
 ```bash
 npm install -g homie-home-assistant-discovery
 
-homie-home-assistant-discovery --broker mqtt://192.168.1.10:1883
+npx homie-home-assistant-discovery --broker mqtt://192.168.1.10:1883
 ```
 
 If you want the mapper inside your own code, use `HomieHaDiscoveryBridge`.
@@ -111,36 +111,10 @@ Assistant cannot infer from Homie metadata.
 The example below does three things: named `state` properties become lights, the
 extractor stays a fan, and Home Assistant gets readable IDs.
 
-Save this as `discovery-overrides.json` and pass it to the CLI with
-`--overrides ./discovery-overrides.json`.
-
-```json
-{
-  "deviceDefaults": {
-    "objectId": "home_{deviceId}",
-    "identifiers": ["homie:{baseTopic}"],
-    "manufacturer": "Homie",
-    "model": "MQTT device"
-  },
-  "namedNodeState": {
-    "platform": "light",
-    "objectId": "home_{deviceId}_{nodeId}"
-  },
-  "devices": {
-    "homie/5/kitchen-board": {
-      "name": "Kitchen board",
-      "nodeNames": {
-        "ceiling": "Ceiling light",
-        "extractor": {
-          "name": "Extractor fan",
-          "platform": "fan",
-          "icon": "mdi:fan"
-        }
-      }
-    }
-  }
-}
-```
+In the [examples folder](https://github.com/labodj/homie-home-assistant-discovery/tree/main/examples),
+open `discovery-overrides.json` and choose **Download raw file**. Save it
+in the directory where you run the CLI. Add `--overrides ./discovery-overrides.json`
+to your command. In Node-RED, paste the contents of the same file into **Overrides**.
 
 See the [discovery overrides guide](https://github.com/labodj/homie-home-assistant-discovery/blob/main/docs/OVERRIDES.md) for all fields.
 
@@ -149,7 +123,7 @@ See the [discovery overrides guide](https://github.com/labodj/homie-home-assista
 Default behavior:
 
 ```bash
-homie-home-assistant-discovery --broker mqtt://localhost:1883
+npx homie-home-assistant-discovery --broker mqtt://localhost:1883
 ```
 
 This subscribes to Homie metadata under `homie/#` and publishes discovery under
@@ -158,7 +132,7 @@ This subscribes to Homie metadata under `homie/#` and publishes discovery under
 Common production options:
 
 ```bash
-homie-home-assistant-discovery \
+npx homie-home-assistant-discovery \
   --broker mqtt://broker.example.local:1883 \
   --homie-domain homie \
   --legacy-root homie \
@@ -172,7 +146,7 @@ homie-home-assistant-discovery \
 Secure brokers are supported through MQTT.js options exposed by the CLI:
 
 ```bash
-homie-home-assistant-discovery \
+npx homie-home-assistant-discovery \
   --broker mqtts://broker.example.local:8883 \
   --mqtt-version 5 \
   --ca ./certs/ca.pem \
