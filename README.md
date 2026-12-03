@@ -23,22 +23,28 @@ visual MQTT wiring.
 
 ## Pick Your Path
 
-If you want to try it quickly, run the CLI against your broker:
+Install [Node.js LTS](https://nodejs.org/en/download) with npm. You need a broker receiving metadata from a Homie
+device. Connect the [Home Assistant MQTT integration](https://www.home-assistant.io/integrations/mqtt/)
+to that broker and enable discovery. If the broker runs on this computer, start the discovery service with:
 
 ```bash
 npx homie-home-assistant-discovery --broker mqtt://localhost:1883
 ```
 
+With the service running, a Homie device description produces a retained
+configuration message under `homeassistant/`. Open the MQTT integration in
+Home Assistant to find the device and its entities. If nothing appears, first
+check that the broker has device metadata under `homie/#`.
+
 If you want to keep it running as a service, install it and pass the same
-options from your service manager, container or process supervisor:
+options from your service manager, container or process supervisor. For an
+authenticated broker set `HOMIE_HA_USERNAME` and `HOMIE_HA_PASSWORD` in its
+environment:
 
 ```bash
 npm install -g homie-home-assistant-discovery
 
-homie-home-assistant-discovery \
-  --broker mqtt://192.168.1.10:1883 \
-  --username homie \
-  --password homie
+homie-home-assistant-discovery --broker mqtt://192.168.1.10:1883
 ```
 
 If you want the mapper inside your own code, use `HomieHaDiscoveryBridge`.
@@ -68,9 +74,12 @@ const result = bridge.ingest({
 });
 
 for (const message of result.messages) {
-  // Publish message.topic and message.payload to MQTT with message.retain=true.
+  console.log(message.topic);
 }
 ```
+
+This example runs without a broker and prints the generated discovery topics.
+In a service, publish each returned message with its payload, QoS and retain flag.
 
 ## What It Does Automatically
 
@@ -102,57 +111,38 @@ Assistant cannot infer from Homie metadata.
 The example below does three things: named `state` properties become lights, the
 extractor stays a fan, and Home Assistant gets readable IDs.
 
-```jsonc
+Save this as `discovery-overrides.json` and pass it to the CLI with
+`--overrides ./discovery-overrides.json`.
+
+```json
 {
-  // Shared Home Assistant identity for every discovered device.
   "deviceDefaults": {
-    // Builds device discovery topics such as homeassistant/device/home_kitchen-board/config.
     "objectId": "home_{deviceId}",
-
-    // Keeps Home Assistant device identifiers stable across restarts.
     "identifiers": ["homie:{baseTopic}"],
-
-    // Optional fallback metadata when Homie does not provide a richer model.
     "manufacturer": "Homie",
-    "model": "MQTT device",
+    "model": "MQTT device"
   },
-
-  // Shortcut for the common pattern: node/state is the useful entity.
   "namedNodeState": {
-    // Every named commandable boolean state becomes a light by default.
     "platform": "light",
-
-    // Entity IDs become light.home_kitchen-board_ceiling, etc.
-    "objectId": "home_{deviceId}_{nodeId}",
+    "objectId": "home_{deviceId}_{nodeId}"
   },
-
-  // Device-specific naming and exceptions.
   "devices": {
     "homie/5/kitchen-board": {
-      // Friendly Home Assistant device name.
       "name": "Kitchen board",
-
-      // Only nodes listed here get the namedNodeState shortcut.
       "nodeNames": {
-        // Simple string: name this state entity "Ceiling light".
         "ceiling": "Ceiling light",
-
-        // Object form: same shortcut, but with one local exception.
         "extractor": {
           "name": "Extractor fan",
           "platform": "fan",
-          "icon": "mdi:fan",
-        },
-      },
-    },
-  },
+          "icon": "mdi:fan"
+        }
+      }
+    }
+  }
 }
 ```
 
-The override file you load must be valid JSON, so remove the comments before
-putting it in `--overrides` or in the Node-RED editor. The full override guide
-includes copyable JSON snippets:
-[Discovery overrides](https://github.com/labodj/homie-home-assistant-discovery/blob/main/docs/OVERRIDES.md).
+See the [discovery overrides guide](https://github.com/labodj/homie-home-assistant-discovery/blob/main/docs/OVERRIDES.md) for all fields.
 
 ## CLI Essentials
 
