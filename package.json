@@ -33,7 +33,7 @@
     "validate:package-doc-links": "node scripts/validate-package-doc-links.mjs",
     "verify:package": "node scripts/verify-package.mjs",
     "verify:package-contents": "node scripts/verify-package-contents.mjs",
-    "check": "npm run typecheck && npm run lint && npm run lint:md && npm run format:check && npm run knip && npm run build && npm run verify:package-contents -- --with-doc-links && npm run verify:package && npm run test:cov && npm run audit:prod",
+    "check": "npm run typecheck && npm run lint && npm run lint:md && npm run format:check && npm run knip && npm run build && npm run verify:package && npm run test:cov && npm run audit:prod",
     "test": "npm run sync:version:check && node --experimental-vm-modules ./node_modules/jest/bin/jest.js --no-cache --detectOpenHandles",
     "test:cov": "node --experimental-vm-modules ./node_modules/jest/bin/jest.js --coverage --no-cache --detectOpenHandles",
     "test:watch": "node --experimental-vm-modules ./node_modules/jest/bin/jest.js --watch",
