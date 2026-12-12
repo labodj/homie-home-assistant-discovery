@@ -22,3 +22,8 @@ export type {
   NodeDiscoveryOverride,
   PropertyDiscoveryOverride,
 } from "./types";
+export {
+  buildHomieMqttSubscriptions,
+  type HomieSubscriptionOptions,
+  type HomieSubscriptionMap,
+} from "./subscriptions";
