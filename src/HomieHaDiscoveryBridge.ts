@@ -422,6 +422,7 @@ export class HomieHaDiscoveryBridge {
     const warnings: string[] = [];
     const logs: string[] = [];
     const messages: DiscoveryMessage[] = [];
+    const result: IngestResult = { messages, warnings, logs };
     const topic = input.topic.trim();
     const parsedTopic = parseHomieTopic(topic, {
       homieDomain: this.homieDomain,
@@ -454,7 +455,7 @@ export class HomieHaDiscoveryBridge {
 
     if (parsedTopic.suffix.length === 1 && parsedTopic.suffix[0] === "$state" && payload === "") {
       messages.push(...this.cleanupDevice(parsedTopic.baseTopic, parsedTopic.deviceId, logs));
-      return { messages, warnings, logs };
+      return result;
     }
 
     if (
@@ -464,11 +465,11 @@ export class HomieHaDiscoveryBridge {
     ) {
       if (payload === "") {
         messages.push(...this.cleanupDevice(parsedTopic.baseTopic, parsedTopic.deviceId, logs));
-        return { messages, warnings, logs };
+        return result;
       }
 
       if (!this.enabledVersions.has(5)) {
-        return { messages, warnings, logs };
+        return result;
       }
 
       const parsedDescription = parseHomieV5Description(
@@ -483,7 +484,7 @@ export class HomieHaDiscoveryBridge {
         if (parsedDescription.shouldCleanup) {
           messages.push(...this.cleanupDevice(parsedTopic.baseTopic, parsedTopic.deviceId, logs));
         }
-        return { messages, warnings, logs };
+        return result;
       }
 
       const v5State = this.getOrCreateV5State(parsedTopic.baseTopic);
@@ -496,12 +497,12 @@ export class HomieHaDiscoveryBridge {
           payload,
         );
       }
-      messages.push(...this.publishV5Device(parsedTopic.baseTopic, logs));
-      return { messages, warnings, logs };
+      messages.push(...this.publishV5Device(parsedTopic.baseTopic, result));
+      return result;
     }
 
     if (parsedTopic.kind === "v5" && isV5ImplementationCommandTopic(parsedTopic.suffix)) {
-      return { messages, warnings, logs };
+      return result;
     }
 
     if (
@@ -517,9 +518,9 @@ export class HomieHaDiscoveryBridge {
         payload,
       );
       if (changed || this.v5Devices.get(parsedTopic.baseTopic)?.retryPublication) {
-        messages.push(...this.publishV5Device(parsedTopic.baseTopic, logs));
+        messages.push(...this.publishV5Device(parsedTopic.baseTopic, result));
       }
-      return { messages, warnings, logs };
+      return result;
     }
 
     if (parsedTopic.kind === "legacy") {
@@ -531,31 +532,34 @@ export class HomieHaDiscoveryBridge {
       );
       warnings.push(...legacyUpdate.warnings);
       if (legacyUpdate.device && this.enabledVersions.has(legacyUpdate.device.majorVersion)) {
-        messages.push(...this.publishDevice(legacyUpdate.device, logs));
+        messages.push(...this.publishDevice(legacyUpdate.device, result));
       } else {
         // Legacy fields arrive independently. Keep the other fields through a tombstone
         // or version change so the device can recover when that field is restored.
-        messages.push(...this.withdrawDiscovery(parsedTopic.baseTopic, parsedTopic.deviceId));
+        messages.push(...this.withdrawDiscovery(parsedTopic.baseTopic));
         if (messages.length)
           logs.push(`Removed Home Assistant discovery for '${parsedTopic.deviceId}'.`);
       }
     }
 
-    return { messages, warnings, logs };
+    return result;
   }
 
   /** Forget a single device and return retained cleanup messages when needed. */
   public removeDevice(baseTopic: string, deviceId: string): DiscoveryMessage[] {
+    const published = this.publicationState.get(baseTopic);
+    if (published && published.device.deviceId !== deviceId) return [];
     this.legacyCollector.removeDevice(baseTopic);
     this.v5Devices.delete(baseTopic);
-    return this.withdrawDiscovery(baseTopic, deviceId);
+    return this.withdrawDiscovery(baseTopic);
   }
 
-  private withdrawDiscovery(baseTopic: string, deviceId: string): DiscoveryMessage[] {
+  private withdrawDiscovery(baseTopic: string): DiscoveryMessage[] {
     const state = this.publicationState.get(baseTopic);
     this.pendingPublications.delete(baseTopic);
+    // Only withdraw topics derived from the previously validated, committed device.
     const messages = state?.lastComponentPlatforms
-      ? buildCleanupMessages({ baseTopic, deviceId }, this.options)
+      ? buildCleanupMessages(state.device, this.options)
       : [];
 
     if (!state?.lastComponentPlatforms) {
@@ -651,7 +655,7 @@ export class HomieHaDiscoveryBridge {
     return true;
   }
 
-  private publishV5Device(baseTopic: string, logs: string[]): DiscoveryMessage[] {
+  private publishV5Device(baseTopic: string, result: IngestResult): DiscoveryMessage[] {
     const state = this.v5Devices.get(baseTopic);
     if (!state?.description) {
       return [];
@@ -673,11 +677,11 @@ export class HomieHaDiscoveryBridge {
         ...state.deviceMetadata,
         properties: [...state.description.properties, ...attributes],
       },
-      logs,
+      result,
     );
   }
 
-  private publishDevice(device: NormalizedHomieDevice, logs: string[]): DiscoveryMessage[] {
+  private publishDevice(device: NormalizedHomieDevice, result: IngestResult): DiscoveryMessage[] {
     const previous = this.publicationState.get(device.baseTopic);
     const built = buildDiscoveryMessages(device, this.options, previous?.lastComponentPlatforms);
 
@@ -701,13 +705,14 @@ export class HomieHaDiscoveryBridge {
       ),
     );
     if (validationErrors.length > 0) {
-      logs.push(...validationErrors);
+      result.validationErrors = validationErrors;
+      this.pendingPublications.delete(device.baseTopic);
       return [];
     }
 
     this.stagePublication(device.baseTopic, { nextState });
 
-    logs.push(`Generated Home Assistant discovery for '${device.deviceId}'.`);
+    result.logs.push(`Generated Home Assistant discovery for '${device.deviceId}'.`);
     return built.messages;
   }
 

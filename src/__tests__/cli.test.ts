@@ -142,6 +142,20 @@ describe("CLI argument parsing", () => {
     );
   });
 
+  it.each([
+    ["YES", true],
+    ["No", false],
+    ["1", true],
+    ["0", false],
+  ] as const)(
+    "parses MQTT_REJECT_UNAUTHORIZED=%s consistently with the coordinator",
+    (value, expected) => {
+      expect(
+        parseCliArgs([], { HOMIE_HA_MQTT_REJECT_UNAUTHORIZED: value }).rejectUnauthorized,
+      ).toBe(expected);
+    },
+  );
+
   it("rejects invalid enum values", () => {
     expect(() => parseCliArgs(["--boolean-platform", "cover"], {})).toThrow(
       /must be auto, switch, light or fan/,
@@ -380,3 +394,12 @@ describe("CLI argument parsing", () => {
     );
   });
 });
+
+it.each(["", " ", "/a", "a/", "a//b", "a/+", "#", "a\0b"])(
+  "rejects invalid discovery prefix %j",
+  (value) => {
+    expect(() => parseCliArgs([], { HOMIE_HA_DISCOVERY_PREFIX: value })).toThrow(
+      /discovery prefix/i,
+    );
+  },
+);

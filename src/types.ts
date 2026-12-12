@@ -26,6 +26,8 @@ export interface DiscoveryMessage {
 
 /** Result of processing a Homie MQTT metadata message. */
 export interface IngestResult {
+  /** Publication was rejected as a unit before staging or committing any messages. */
+  validationErrors?: string[];
   messages: DiscoveryMessage[];
   warnings: string[];
   logs: string[];

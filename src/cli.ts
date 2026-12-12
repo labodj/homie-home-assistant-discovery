@@ -2,6 +2,7 @@
 import { readFile } from "node:fs/promises";
 import { delimiter } from "node:path";
 
+import { normalizeDiscoveryPrefix } from "./ha-discovery";
 import { HomieHaDiscoveryMqttBridge, toEnabledVersions } from "./mqtt-adapter";
 import { validateDiscoveryOverrides } from "./overrides";
 import type { DiscoveryOverrideConfig, HomieHaDiscoveryOptions } from "./types";
@@ -387,6 +388,7 @@ export const parseCliArgs = (args: string[], env: NodeJS.ProcessEnv = process.en
   options.brokerUrl = parseBrokerUrl(options.brokerUrl, brokerSource);
   ensureSecureBrokerOptions(options);
 
+  options.discoveryPrefix = normalizeDiscoveryPrefix(options.discoveryPrefix);
   return options;
 };
 

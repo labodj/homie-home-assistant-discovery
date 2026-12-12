@@ -223,11 +223,17 @@ for (const message of result.messages) {
 
 `ingest()` returns:
 
-| Field      | Meaning                                                       |
-| ---------- | ------------------------------------------------------------- |
-| `messages` | MQTT discovery messages to publish.                           |
-| `warnings` | Input problems reported without throwing.                     |
-| `logs`     | Informational events such as discovery generation or cleanup. |
+| Field              | Meaning                                                                     |
+| ------------------ | --------------------------------------------------------------------------- |
+| `messages`         | MQTT discovery messages to publish.                                         |
+| `warnings`         | Input problems reported without throwing.                                   |
+| `logs`             | Informational events such as discovery generation or cleanup.               |
+| `validationErrors` | Optional list of reasons a generated update was rejected before publishing. |
+
+The MQTT adapter counts one validation failure per rejected input and logs
+each reason at error level. A partial MQTT write leaves the previous complete
+snapshot available for reconnect. The discovery prefix must have nonempty
+levels without MQTT wildcards or NUL characters.
 
 The bridge is stateful. It remembers what it already published so it can emit
 the Home Assistant removal transition before the final updated configuration
@@ -277,7 +283,7 @@ Programmatic integrations can use the same subscription builder as the MQTT
 adapter.
 
 ```ts
-import { buildHomieMqttSubscriptions } from "homie-home-assistant-discovery/mqtt";
+import { buildHomieMqttSubscriptions } from "homie-home-assistant-discovery";
 
 const subscriptions = buildHomieMqttSubscriptions({
   homieDomain: "building/homie",

@@ -157,10 +157,20 @@ const normalizeCommandableBooleanPlatform = (
   throw new Error("Default commandable boolean platform must be auto, switch, light or fan.");
 };
 
+export const normalizeDiscoveryPrefix = (value: string): string => {
+  const prefix = value.trim();
+  if (/[\0+#]/.test(prefix) || prefix.split("/").some((part) => !part)) {
+    throw new Error(
+      "Discovery prefix must contain non-empty MQTT levels without wildcards or NUL.",
+    );
+  }
+  return prefix;
+};
+
 export const resolveDiscoveryOptions = (
   options: HomieHaDiscoveryOptions,
 ): ResolvedDiscoveryOptions => ({
-  discoveryPrefix: options.discoveryPrefix ?? "homeassistant",
+  discoveryPrefix: normalizeDiscoveryPrefix(options.discoveryPrefix ?? "homeassistant"),
   idPrefix: options.idPrefix ?? "homie",
   manufacturer: options.manufacturer ?? "Homie",
   model: options.model ?? "Homie MQTT Device",

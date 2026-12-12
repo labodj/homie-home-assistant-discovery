@@ -1,29 +1,14 @@
+import { getLatestDevicePayload, type DeviceDiscoveryPayload } from "./helpers";
 import { HomieHaDiscoveryBridge } from "../HomieHaDiscoveryBridge";
 import type { DiscoveryMessage } from "../types";
 
 type ComponentConfig = Record<string, unknown>;
-
-type DeviceDiscoveryPayload = {
-  components: Record<string, ComponentConfig>;
-};
 
 const publish = (
   bridge: HomieHaDiscoveryBridge,
   messages: ReadonlyArray<readonly [string, string]>,
 ): DiscoveryMessage[] =>
   messages.flatMap(([topic, payload]) => bridge.ingest({ topic, payload, retain: true }).messages);
-
-const getLatestDevicePayload = (
-  messages: DiscoveryMessage[],
-  objectId: string,
-): DeviceDiscoveryPayload => {
-  const topic = `homeassistant/device/${objectId}/config`;
-  const message = messages.filter((entry) => entry.topic === topic && entry.payload !== "").at(-1);
-  if (!message || message.payload === "") {
-    throw new Error(`Expected non-empty discovery payload for '${topic}'.`);
-  }
-  return message.payload as DeviceDiscoveryPayload;
-};
 
 const getComponent = (payload: DeviceDiscoveryPayload, componentId: string): ComponentConfig => {
   const component = payload.components[componentId];

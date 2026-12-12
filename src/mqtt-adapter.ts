@@ -1,8 +1,6 @@
-import mqtt from "mqtt";
 import type { IClientOptions } from "mqtt";
 
 import { HomieHaDiscoveryBridge } from "./HomieHaDiscoveryBridge";
-import { validateDiscoveryMessage } from "./ha-discovery";
 import { buildHomieMqttSubscriptions, type MqttQoS } from "./subscriptions";
 import { parseHomieTopic } from "./topic";
 import type {
@@ -61,7 +59,7 @@ export interface HomieHaDiscoveryMqttMetrics {
 }
 
 const defaultMqttClientFactory: MqttClientFactory = async (brokerUrl, options) =>
-  await mqtt.connectAsync(brokerUrl, options);
+  (await import("mqtt")).default.connectAsync(brokerUrl, options);
 
 const toMqttPayload = (message: DiscoveryMessage): string =>
   typeof message.payload === "string" ? message.payload : JSON.stringify(message.payload);
@@ -278,16 +276,11 @@ export class HomieHaDiscoveryMqttBridge {
       this.options.logger?.info?.(log);
     }
 
-    const validationErrors = result.messages.flatMap((message) => {
-      const errors = validateDiscoveryMessage(message);
-      return errors.map((error) => `Invalid discovery message '${message.topic}': ${error}`);
-    });
-    if (validationErrors.length > 0) {
+    const { validationErrors } = result;
+    if (validationErrors?.length) {
+      // The mapper rejected the whole update before staging it. Count the
+      // incoming metadata once, even if several generated entities failed.
       this.metrics.validationFailures += 1;
-      if (affectedBaseTopic) {
-        this.discoveryBridge.discard(affectedBaseTopic);
-        this.metrics.discards += 1;
-      }
       for (const validationError of validationErrors) {
         this.options.logger?.error?.(validationError);
       }

@@ -1,9 +1,6 @@
+import { getLatestDevicePayload } from "./helpers";
 import { HomieHaDiscoveryBridge } from "../HomieHaDiscoveryBridge";
 import type { DiscoveryMessage, HomieHaDiscoveryOptions } from "../types";
-
-type DeviceDiscoveryPayload = {
-  components: Record<string, Record<string, unknown>>;
-};
 
 const testOptions: HomieHaDiscoveryOptions = {
   discoveryPrefix: "homeassistant",
@@ -40,18 +37,6 @@ const publish = (
   messages: ReadonlyArray<readonly [string, string]>,
 ): DiscoveryMessage[] =>
   messages.flatMap(([topic, payload]) => bridge.ingest({ topic, payload, retain: true }).messages);
-
-const getLatestDevicePayload = (
-  messages: DiscoveryMessage[],
-  objectId: string,
-): DeviceDiscoveryPayload => {
-  const topic = `homeassistant/device/${objectId}/config`;
-  const message = messages.filter((entry) => entry.topic === topic && entry.payload !== "").at(-1);
-  if (!message || message.payload === "") {
-    throw new Error(`Expected non-empty discovery payload for '${topic}'.`);
-  }
-  return message.payload as DeviceDiscoveryPayload;
-};
 
 describe("soak discovery fixtures", () => {
   it("maps a mixed Homie v5 device with rules, exact overrides and fallback booleans", () => {

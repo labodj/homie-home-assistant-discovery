@@ -1,3 +1,4 @@
+import { buildDescription } from "./helpers";
 import { createServer, type Server } from "node:net";
 
 import mqtt from "mqtt";
@@ -15,24 +16,6 @@ interface CapturedMessage {
   payload: string;
   retain: boolean;
 }
-
-const buildDescription = (): string =>
-  JSON.stringify({
-    homie: "5.0",
-    version: 1,
-    name: "Kitchen Controller",
-    nodes: {
-      relay: {
-        name: "Relay",
-        properties: {
-          state: {
-            datatype: "boolean",
-            settable: true,
-          },
-        },
-      },
-    },
-  });
 
 const closeServer = async (server: Server): Promise<void> =>
   await new Promise((resolve, reject) => {

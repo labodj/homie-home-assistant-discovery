@@ -1,3 +1,4 @@
+import { buildDescription } from "./helpers";
 import { HomieHaDiscoveryMqttBridge } from "../mqtt-adapter";
 import { buildHomieMqttSubscriptions } from "../subscriptions";
 import type { MqttBridgeClient } from "../mqtt-adapter";
@@ -61,24 +62,6 @@ class FakeMqttClient implements MqttBridgeClient {
     }
   }
 }
-
-const buildDescription = (): string =>
-  JSON.stringify({
-    homie: "5.0",
-    version: 1,
-    name: "Kitchen Controller",
-    nodes: {
-      relay: {
-        name: "Relay",
-        properties: {
-          state: {
-            datatype: "boolean",
-            settable: true,
-          },
-        },
-      },
-    },
-  });
 
 describe("mqtt adapter", () => {
   it("closes a failed subscription and allows a fresh concurrent start", async () => {
@@ -318,4 +301,73 @@ describe("mqtt adapter", () => {
 
     await bridge.stop();
   });
+});
+
+it("fails before connecting with an invalid discovery prefix", () => {
+  expect(
+    () =>
+      new HomieHaDiscoveryMqttBridge({
+        brokerUrl: "mqtt://example.invalid",
+        discoveryPrefix: "invalid/+",
+      }),
+  ).toThrow(/discovery prefix/i);
+});
+
+it("counts a rejected update once and reports all reasons as errors", async () => {
+  const client = new FakeMqttClient();
+  const error = jest.fn();
+  const bridge = new HomieHaDiscoveryMqttBridge({
+    brokerUrl: "mqtt://example.invalid",
+    clientFactory: () => Promise.resolve(client),
+    origin: { name: "", sw_version: "1", support_url: "https://example.invalid" },
+    logger: { error },
+  });
+  await bridge.start();
+  try {
+    client.emitMessage("homie/5/kitchen/$description", buildDescription());
+    await bridge.flush();
+    expect(error).toHaveBeenCalledWith(expect.stringContaining("origin.name"));
+    expect(bridge.getMetrics()).toMatchObject({ validationFailures: 1, commits: 0 });
+    expect(client.published).toHaveLength(0);
+  } finally {
+    await bridge.stop();
+  }
+});
+
+it("retries a partially published update and reseeds only committed devices", async () => {
+  const client = new FakeMqttClient();
+  const bridge = new HomieHaDiscoveryMqttBridge({
+    brokerUrl: "mqtt://example.invalid",
+    clientFactory: () => Promise.resolve(client),
+  });
+  const topic = "homie/5/kitchen/$description";
+  const publish = client.publishAsync.bind(client);
+  jest
+    .spyOn(client, "publishAsync")
+    .mockImplementationOnce(publish)
+    .mockRejectedValueOnce(new Error("second publish failed"));
+  await bridge.start();
+  try {
+    client.emitMessage(topic, buildDescription());
+    await bridge.flush();
+    expect(client.published).toHaveLength(1);
+    expect(bridge.getMetrics()).toMatchObject({ commits: 0, discards: 1 });
+    client.emit("reconnect");
+    client.emit("connect");
+    await bridge.flush();
+    expect(client.published).toHaveLength(1);
+    client.emitMessage(topic, buildDescription());
+    await bridge.flush();
+    expect(bridge.getMetrics().commits).toBe(1);
+    client.emitMessage(topic, "");
+    await bridge.flush();
+    expect(client.published.slice(-2).map((m) => m.payload)).toEqual(["", ""]);
+    expect(bridge.getMetrics().commits).toBe(2);
+    client.emit("reconnect");
+    client.emit("connect");
+    await bridge.flush();
+    expect(bridge.getMetrics().reseedPublished).toBe(0);
+  } finally {
+    await bridge.stop();
+  }
 });
