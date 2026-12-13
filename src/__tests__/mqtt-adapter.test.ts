@@ -135,6 +135,47 @@ describe("mqtt adapter", () => {
     expect(fakeClient.ended).toBe(true);
   });
 
+  it("finishes accepted discovery before closing and ignores new messages until restart", async () => {
+    const first = new FakeMqttClient();
+    const second = new FakeMqttClient();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const publish = jest.spyOn(first, "publishAsync").mockReturnValueOnce(gate);
+    const bridge = new HomieHaDiscoveryMqttBridge({
+      brokerUrl: "mqtt://example.invalid",
+      clientFactory: jest.fn().mockResolvedValueOnce(first).mockResolvedValue(second),
+    });
+    try {
+      await bridge.start();
+      first.emitMessage("homie/5/kitchen/$description", buildDescription());
+      const stopping = bridge.stop();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(publish).toHaveBeenCalledTimes(1);
+      expect(first.ended).toBe(false);
+      first.emitMessage("homie/5/office/$description", buildDescription());
+      first.emit("reconnect");
+      first.emit("connect");
+      release();
+      await stopping;
+      await bridge.flush();
+      expect(first.ended).toBe(true);
+      expect(publish).toHaveBeenCalledTimes(2);
+      expect(bridge.getMetrics()).toMatchObject({ messagesReceived: 1, commits: 1, reconnects: 0 });
+
+      await bridge.start();
+      first.emitMessage("homie/5/ignored/$description", buildDescription());
+      second.emitMessage("homie/5/office/$description", buildDescription());
+      await bridge.flush();
+      expect(second.published).toHaveLength(2);
+      expect(bridge.getMetrics().messagesReceived).toBe(2);
+    } finally {
+      release();
+      await bridge.stop();
+    }
+  });
+
   it("is safe to start and stop idempotently", async () => {
     const fakeClient = new FakeMqttClient();
     let factoryCalls = 0;

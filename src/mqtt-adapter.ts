@@ -70,6 +70,7 @@ export class HomieHaDiscoveryMqttBridge {
   private readonly homieDomain: string;
   private readonly legacyRoot: string;
   private client: MqttBridgeClient | null = null;
+  private acceptingInput = false;
   private lifecycle: Promise<void> = Promise.resolve();
   private messageQueue: Promise<void> = Promise.resolve();
   private readonly metrics: HomieHaDiscoveryMqttMetrics = {
@@ -115,8 +116,9 @@ export class HomieHaDiscoveryMqttBridge {
 
     const client = await this.clientFactory(this.options.brokerUrl, this.options.mqttOptions);
     this.client = client;
+    this.acceptingInput = true;
     client.on("message", (topic, payload, packet) => {
-      if (this.client !== client) return;
+      if (!this.acceptingInput || this.client !== client) return;
       if (typeof topic !== "string") {
         return;
       }
@@ -145,11 +147,11 @@ export class HomieHaDiscoveryMqttBridge {
     });
 
     client.on("connect", () => {
-      if (this.client !== client) return;
+      if (!this.acceptingInput || this.client !== client) return;
       this.enqueueTask(() => this.handleConnected());
     });
     client.on("reconnect", () => {
-      if (this.client !== client) return;
+      if (!this.acceptingInput || this.client !== client) return;
       this.metrics.reconnects += 1;
     });
 
@@ -171,6 +173,8 @@ export class HomieHaDiscoveryMqttBridge {
   }
 
   private async disconnect(): Promise<void> {
+    // Keep the client available to finish discovery batches already in the queue.
+    this.acceptingInput = false;
     await this.flush();
     const client = this.client;
     this.client = null;
