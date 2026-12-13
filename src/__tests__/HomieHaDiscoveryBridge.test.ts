@@ -817,6 +817,24 @@ describe("HomieHaDiscoveryBridge", () => {
     expect(send("")).toEqual([]);
   });
 
+  it("replays only the committed messages after a diagnostic changes platform", () => {
+    const bridge = new HomieHaDiscoveryBridge({ autoApply: false });
+    const topic = "homie/5/kitchen/$stats/test";
+    bridge.ingest({
+      topic: "homie/5/kitchen/$description",
+      payload: buildDescription({ state: { datatype: "boolean" } }),
+    });
+    bridge.ingest({ topic, payload: "1" });
+    bridge.commit();
+    const previous = bridge.reseed();
+    const { messages } = bridge.ingest({ topic, payload: "true" });
+    expect(messages).toHaveLength(3);
+    expect(bridge.reseed()).toStrictEqual(previous);
+    bridge.commit();
+    // Skip the platform removal. Replay the final device and state sensor with their delivery flags.
+    expect(bridge.reseed()).toStrictEqual(messages.slice(1));
+  });
+
   it("removes observed v5 attribute diagnostics when retained attributes are deleted", () => {
     const bridge = new HomieHaDiscoveryBridge();
     bridge.ingest({

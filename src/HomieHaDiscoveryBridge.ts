@@ -1,6 +1,7 @@
 import {
   buildCleanupMessages,
   buildDiscoveryMessages,
+  restoreDiscoveryMessages,
   validateDiscoveryMessage,
   resolveDiscoveryOptions,
 } from "./ha-discovery";
@@ -23,8 +24,7 @@ import { HOMIE_ID_PATTERN, payloadToString, toObjectIdSegment } from "./utils";
 interface DevicePublicationState {
   device: Pick<NormalizedHomieDevice, "baseTopic" | "deviceId">;
   lastComponentPlatforms?: Record<string, HomeAssistantPlatform>;
-  lastSignature?: string;
-  lastMessages?: DiscoveryMessage[];
+  lastSignature: string;
 }
 
 interface PendingPublication {
@@ -404,8 +404,8 @@ export class HomieHaDiscoveryBridge {
   }
 
   public reseed(): DiscoveryMessage[] {
-    return structuredClone(
-      Array.from(this.publicationState.values()).flatMap((state) => state.lastMessages ?? []),
+    return Array.from(this.publicationState.values()).flatMap((state) =>
+      restoreDiscoveryMessages(state.lastSignature),
     );
   }
 
@@ -707,7 +707,6 @@ export class HomieHaDiscoveryBridge {
       device: { baseTopic: device.baseTopic, deviceId: device.deviceId },
       lastComponentPlatforms: built.componentPlatforms,
       lastSignature: built.signature,
-      lastMessages: structuredClone(built.stableMessages),
     };
     const validationErrors = built.messages.flatMap((message) =>
       validateDiscoveryMessage(message).map(

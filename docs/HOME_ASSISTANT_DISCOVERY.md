@@ -461,6 +461,8 @@ property back. Supported metadata can restore it, including during an
 out-of-order retained replay. With manual confirmation, a value can also
 retry discovery after `discard()` using the existing metadata. The messages
 returned by `ingest()` and `reseed()` are independent of the stored snapshot.
+When replaying the last committed discovery, `reseed()` rebuilds the messages
+from their MQTT JSON. Optional fields set to `undefined` are omitted.
 
 Home Assistant entities subscribe directly to the generated Homie `state_topic`
 and publish directly to the generated Homie `command_topic`.

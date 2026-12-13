@@ -1119,6 +1119,8 @@ const findRemovedComponents = (
   );
 };
 
+const DISCOVERY_DELIVERY = { qos: 1, retain: true } as const;
+
 const buildDeviceDiscoveryMessage = (
   device: NormalizedHomieDevice,
   deviceObjectId: string,
@@ -1148,8 +1150,7 @@ const buildDeviceDiscoveryMessage = (
   return {
     topic: `${options.discoveryPrefix}/device/${deviceObjectId}/config`,
     payload: payload as unknown as Record<string, unknown>,
-    qos: 1,
-    retain: true,
+    ...DISCOVERY_DELIVERY,
   };
 };
 
@@ -1174,13 +1175,18 @@ const buildStateSensorMessage = (
   return {
     topic: `${options.discoveryPrefix}/sensor/${componentId}/config`,
     payload: payload as unknown as Record<string, unknown>,
-    qos: 1,
-    retain: true,
+    ...DISCOVERY_DELIVERY,
   };
 };
 
 const buildSignature = (messages: DiscoveryMessage[]): string =>
   JSON.stringify(messages.map((message) => ({ topic: message.topic, payload: message.payload })));
+
+// The signature already holds the stable MQTT payloads. Rebuild independent objects only on replay.
+export const restoreDiscoveryMessages = (signature: string): DiscoveryMessage[] => {
+  const messages = JSON.parse(signature) as Pick<DiscoveryMessage, "topic" | "payload">[];
+  return messages.map(({ topic, payload }) => ({ topic, payload, ...DISCOVERY_DELIVERY }));
+};
 
 const isNonEmptyString = (value: unknown): value is string =>
   typeof value === "string" && value.trim().length > 0;
@@ -1440,8 +1446,7 @@ export const buildCleanupMessages = (
     {
       topic: `${options.discoveryPrefix}/device/${deviceObjectId}/config`,
       payload: "",
-      qos: 1,
-      retain: true,
+      ...DISCOVERY_DELIVERY,
     },
   ];
 
@@ -1449,8 +1454,7 @@ export const buildCleanupMessages = (
     messages.push({
       topic: `${options.discoveryPrefix}/sensor/${deviceObjectId}_homie_state/config`,
       payload: "",
-      qos: 1,
-      retain: true,
+      ...DISCOVERY_DELIVERY,
     });
   }
 
