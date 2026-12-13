@@ -17,8 +17,11 @@ import { validateDiscoveryOverrides } from "./overrides";
 import { isRecord, toObjectIdSegment } from "./utils";
 import { PACKAGE_VERSION } from "./version";
 
+// Keep compiled patterns out of JSON and accept existing plain option objects.
+const compiledRules = Symbol("compiledRules");
+
 interface ResolvedDiscoveryOptions {
-  rules: ReturnType<typeof compileRules>;
+  [compiledRules]?: ReturnType<typeof compileRules>;
   discoveryPrefix: string;
   idPrefix: string;
   manufacturer: string;
@@ -195,7 +198,7 @@ export const resolveDiscoveryOptions = (
       payloadNotAvailable: options.availability?.payloadNotAvailable ?? "offline",
     },
     overrides,
-    rules: compileRules(overrides?.rules),
+    [compiledRules]: compileRules(overrides?.rules),
   };
 };
 
@@ -396,13 +399,9 @@ const getPropertyOverride = (
   options: ResolvedDiscoveryOptions,
 ): PropertyDiscoveryOverride | undefined => {
   const shortcutOverride = getNamedNodeStateOverride(device, property, options);
-  const ruleOverride = options.rules.length
-    ? matchRules(
-        options.rules,
-        device,
-        property,
-        hasConfiguredNodeOverride(device, property, options),
-      )
+  const rules = options[compiledRules];
+  const ruleOverride = rules?.length
+    ? matchRules(rules, device, property, hasConfiguredNodeOverride(device, property, options))
     : undefined;
   const exactOverride = getExactPropertyOverride(device, property, options);
   if (!shortcutOverride && !ruleOverride) {
@@ -1315,11 +1314,15 @@ export const buildDiscoveryMessages = (
   options: ResolvedDiscoveryOptions,
   lastComponentPlatforms?: Record<string, HomeAssistantPlatform>,
 ): DiscoveryBuildResult => {
+  const propertyOptions =
+    options[compiledRules] || !options.overrides?.rules?.length
+      ? options
+      : { ...options, [compiledRules]: compileRules(options.overrides.rules) };
   const deviceObjectId = getDeviceObjectId(device, options);
   const haDevice = buildHomeAssistantDevice(device, deviceObjectId, options);
   const entries = dedupeComponentEntries(
     device.properties
-      .map((property) => buildPropertyComponent(device, deviceObjectId, property, options))
+      .map((property) => buildPropertyComponent(device, deviceObjectId, property, propertyOptions))
       .filter((entry): entry is ComponentEntry => entry !== undefined),
     options.includeStateSensor ? [`${deviceObjectId}_homie_state`] : [],
   );

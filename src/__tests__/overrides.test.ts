@@ -1,3 +1,4 @@
+import { buildDiscoveryMessages, resolveDiscoveryOptions } from "../ha-discovery";
 import { validateDiscoveryOverrides } from "../overrides";
 
 describe("discovery override validation", () => {
@@ -484,4 +485,34 @@ describe("discovery override validation", () => {
       }),
     ).toThrow(/nodeNames\.relay\.name.*required/);
   });
+});
+
+it("preserves rule output across serialization and independent configurations", () => {
+  const panel = { deviceId: "panel", majorVersion: 5, baseTopic: "homie/5/panel" } as const;
+  const device = {
+    ...panel,
+    properties: [
+      {
+        ...panel,
+        nodeId: "relay",
+        propertyId: "state",
+        datatype: "boolean" as const,
+        settable: true,
+        retained: true,
+        stateTopic: "relay/state",
+        commandTopic: "relay/state/set",
+      },
+    ],
+  };
+  const options = (icon: string) =>
+    resolveDiscoveryOptions({
+      overrides: { rules: [{ match: { path: "*/state" }, icon }] },
+    });
+  const first = options("mdi:lamp");
+  const plain = JSON.parse(JSON.stringify(first)) as typeof first;
+  const expected = buildDiscoveryMessages(device, first);
+  expect(expected.signature).toContain("mdi:lamp");
+  expect(buildDiscoveryMessages(device, options("mdi:fan")).signature).toContain("mdi:fan");
+  expect(buildDiscoveryMessages(device, plain)).toEqual(expected);
+  expect(buildDiscoveryMessages(device, first)).toEqual(expected);
 });
