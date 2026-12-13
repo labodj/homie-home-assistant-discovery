@@ -92,10 +92,11 @@ const ARRAY_NODE_ENTRY_PATTERN = /^([a-z0-9]+(?:-[a-z0-9]+)*)\[\]$/;
 const ARRAY_ELEMENT_TOPIC_PATTERN = /^([a-z0-9]+(?:-[a-z0-9]+)*)_(\d+)$/;
 
 const parseArrayRange = (payload: string): { start: number; end: number } | undefined => {
-  const [rawStart, rawEnd] = payload.split("-");
-  const start = Number(rawStart);
-  const end = Number(rawEnd);
-  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end < start) {
+  const range = /^(\d+)-(\d+)$/.exec(payload);
+  if (!range) return undefined;
+  const start = Number(range[1]);
+  const end = Number(range[2]);
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || end < start) {
     return undefined;
   }
 
@@ -252,6 +253,7 @@ export class LegacyHomieCollector {
     payload: string,
     warnings: string[],
   ): void {
+    if (!attribute.startsWith("$")) return;
     const arrayElement = ARRAY_ELEMENT_TOPIC_PATTERN.exec(nodeId);
     if (arrayElement && attribute === "$name") {
       const baseNodeId = arrayElement[1];
@@ -260,6 +262,8 @@ export class LegacyHomieCollector {
       const name = normalizeOptionalString(payload);
       if (name) {
         node.arrayElementNames.set(index, name);
+      } else {
+        node.arrayElementNames.delete(index);
       }
       return;
     }
@@ -330,10 +334,8 @@ export class LegacyHomieCollector {
       return;
     }
 
-    const property = this.getOrCreateProperty(state, nodeId, propertyId);
-    this.getOrCreateNode(state, nodeId).properties.add(propertyId);
-    state.nodes.add(nodeId);
-
+    const key = propertyKey(nodeId, propertyId);
+    const property = state.propertyState.get(key) ?? {};
     switch (attribute) {
       case "$name":
         property.name = normalizeOptionalString(payload);
@@ -364,7 +366,14 @@ export class LegacyHomieCollector {
       case "$unit":
         property.unit = normalizeOptionalString(payload);
         break;
+      default:
+        return;
     }
+
+    // Only recognized metadata can reintroduce a removed property or node.
+    state.propertyState.set(key, property);
+    this.getOrCreateNode(state, nodeId).properties.add(propertyId);
+    state.nodes.add(nodeId);
   }
 
   private getOrCreateNode(state: LegacyDeviceState, nodeId: string): LegacyNodeState {
@@ -374,20 +383,6 @@ export class LegacyHomieCollector {
       state.nodeState.set(nodeId, node);
     }
     return node;
-  }
-
-  private getOrCreateProperty(
-    state: LegacyDeviceState,
-    nodeId: string,
-    propertyId: string,
-  ): LegacyPropertyState {
-    const key = propertyKey(nodeId, propertyId);
-    let property = state.propertyState.get(key);
-    if (!property) {
-      property = {};
-      state.propertyState.set(key, property);
-    }
-    return property;
   }
 
   private toNormalizedDevice(state: LegacyDeviceState): NormalizedHomieDevice | undefined {

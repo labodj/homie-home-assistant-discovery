@@ -729,6 +729,43 @@ describe("golden Homie discovery fixtures", () => {
     expect(finalPayload?.components).toHaveProperty("homie_homie_weather_sensor_temperature");
   });
 
+  it("restores fallback names and allows a deleted single-element array to return", () => {
+    const bridge = new HomieHaDiscoveryBridge();
+    const send = (suffix: string, payload: string) =>
+      bridge.ingest({ topic: "homie/desk/" + suffix, payload }).messages;
+    send("$homie", "3.0.1");
+    send("$nodes", "lights[]");
+    send("lights/$name", "Light");
+    send("lights/$properties", "state");
+    send("lights/$array", "0-0");
+    const name = (messages: DiscoveryMessage[]) =>
+      getLatestDevicePayload(messages, "homeassistant/device/homie_homie_desk/config").components
+        .homie_homie_desk_lights_0_state.name;
+    expect(name(send("lights_0/$name", "Desk"))).toBe("Desk");
+    expect(name(send("lights_0/$name", ""))).toBe("Light 0");
+    expectCleanupMessages(send("lights/$array", ""), "homie_homie_desk");
+    expect(name(send("lights/$array", "0-0"))).toBe("Light 0");
+  });
+
+  it.each([true, false])(
+    "isolates discovery payloads from reseed with autoApply=%s",
+    (autoApply) => {
+      const bridge = new HomieHaDiscoveryBridge({ autoApply });
+      const topic = "homeassistant/device/homie_homie_weather/config";
+      const initial = publish(bridge, [
+        ["homie/weather/$homie", "4.0.0"],
+        ["homie/weather/$name", "Weather"],
+        ["homie/weather/sensor/temperature/$datatype", "float"],
+      ]);
+      getLatestDevicePayload(initial, topic).device.name = "changed";
+      if (!autoApply) expect(bridge.commit()).toBe(1);
+      const first = getLatestDevicePayload(bridge.reseed(), topic);
+      expect(first.device.name).toBe("Weather");
+      first.device.name = "changed again";
+      expect(getLatestDevicePayload(bridge.reseed(), topic).device.name).toBe("Weather");
+    },
+  );
+
   it("cleans discovery when a legacy Homie property list is retained-deleted", () => {
     const bridge = new HomieHaDiscoveryBridge();
     publish(bridge, [

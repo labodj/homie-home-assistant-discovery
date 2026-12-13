@@ -99,12 +99,8 @@ const splitDiagnosticSegment = (segment: string): string[] => {
 const toDiagnosticTokens = (suffix: string[]): string[] =>
   suffix.flatMap(splitDiagnosticSegment).filter((segment) => segment.length > 0);
 
-const toDiagnosticPropertyId = (suffix: string[]): string => toDiagnosticTokens(suffix).join("-");
-
-const toDiagnosticObjectId = (suffix: string[]): string => toDiagnosticTokens(suffix).join("_");
-
-const toDiagnosticName = (suffix: string[]): string =>
-  toDiagnosticTokens(suffix)
+const toDiagnosticName = (tokens: string[]): string =>
+  tokens
     .map(
       (segment) => ACRONYMS[segment.toLowerCase()] ?? segment[0].toUpperCase() + segment.slice(1),
     )
@@ -288,10 +284,9 @@ const KNOWN_DIAGNOSTIC_METADATA: Record<
 };
 
 const getKnownDiagnosticMetadata = (
-  suffix: string[],
+  key: string,
   stateTopic: string,
 ): Partial<NormalizedHomieProperty> => {
-  const key = suffix.join("/");
   const metadata: Partial<NormalizedHomieProperty> = {
     ...(KNOWN_DIAGNOSTIC_METADATA[key] ?? {}),
   };
@@ -409,7 +404,9 @@ export class HomieHaDiscoveryBridge {
   }
 
   public reseed(): DiscoveryMessage[] {
-    return Array.from(this.publicationState.values()).flatMap((state) => state.lastMessages ?? []);
+    return structuredClone(
+      Array.from(this.publicationState.values()).flatMap((state) => state.lastMessages ?? []),
+    );
   }
 
   /**
@@ -439,6 +436,20 @@ export class HomieHaDiscoveryBridge {
         warnings: [`Ignored Homie device '${parsedTopic.deviceId}' because id is invalid.`],
         logs,
       };
+    }
+
+    if (parsedTopic.kind === "legacy") {
+      const { suffix } = parsedTopic;
+      // Manual publishers can retry a discarded batch on the next value. Commands
+      // never trigger discovery, and $fw and $stats are device metadata.
+      if (suffix.length === 3 && !suffix[2].startsWith("$")) return result;
+      if (
+        this.options.autoApply &&
+        suffix.length === 2 &&
+        !suffix[0].startsWith("$") &&
+        !suffix[1].startsWith("$")
+      )
+        return result;
     }
 
     const payload = payloadToString(input.payload);
@@ -631,13 +642,13 @@ export class HomieHaDiscoveryBridge {
       state.deviceMetadata[metadataKey] = payload.trim();
     }
 
-    const objectId = toDiagnosticObjectId(suffix);
-    const stateTopic = `${baseTopic}/${suffix.join("/")}`;
+    const tokens = toDiagnosticTokens(suffix);
+    const stateTopic = `${baseTopic}/${key}`;
     state.attributes.set(key, {
       deviceId,
       nodeId: "diagnostics",
-      propertyId: toDiagnosticPropertyId(suffix),
-      objectId,
+      propertyId: tokens.join("-"),
+      objectId: tokens.join("_"),
       majorVersion: 5,
       baseTopic,
       stateTopic,
@@ -648,8 +659,8 @@ export class HomieHaDiscoveryBridge {
       entityCategory: "diagnostic",
       valueTemplate: datatype === "json" ? "{{ 'json' }}" : undefined,
       jsonAttributesTopic: datatype === "json" ? stateTopic : undefined,
-      propertyName: toDiagnosticName(suffix),
-      ...getKnownDiagnosticMetadata(suffix, stateTopic),
+      propertyName: toDiagnosticName(tokens),
+      ...getKnownDiagnosticMetadata(key, stateTopic),
     });
 
     return true;
@@ -696,7 +707,7 @@ export class HomieHaDiscoveryBridge {
       device: { baseTopic: device.baseTopic, deviceId: device.deviceId },
       lastComponentPlatforms: built.componentPlatforms,
       lastSignature: built.signature,
-      lastMessages: built.stableMessages,
+      lastMessages: structuredClone(built.stableMessages),
     };
     const validationErrors = built.messages.flatMap((message) =>
       validateDiscoveryMessage(message).map(

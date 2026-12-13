@@ -1,4 +1,5 @@
 import { HomieHaDiscoveryBridge } from "../HomieHaDiscoveryBridge";
+import { LegacyHomieCollector } from "../legacy-collector";
 
 const buildDescription = (
   properties: Record<string, unknown>,
@@ -1018,6 +1019,46 @@ describe("HomieHaDiscoveryBridge", () => {
     expect(bridge.ingest({ topic, payload: "boolean" }).messages).toContainEqual(
       expect.objectContaining({ payload: expect.any(Object) }),
     );
+  });
+
+  it.each(["3.0.1", "4.0.0"])(
+    "keeps deleted %s topology absent until metadata returns",
+    (version) => {
+      const bridge = new HomieHaDiscoveryBridge();
+      const collector = new LegacyHomieCollector();
+      const send = (suffix: string, payload: string) => {
+        const { device } = collector.update("homie/legacy", "legacy", suffix.split("/"), payload);
+        const { messages } = bridge.ingest({ topic: "homie/legacy/" + suffix, payload });
+        return { device, messages };
+      };
+      send("relay/power/$datatype", "boolean");
+      send("relay/$properties", "power");
+      send("$nodes", "relay");
+      expect(send("$homie", version).messages).toHaveLength(2);
+      for (const deletion of ["relay/$properties", "$nodes"]) {
+        expect(send(deletion, "").messages).toHaveLength(2);
+        for (const suffix of ["relay/power", "relay/power/set", "relay/power/$unknown"]) {
+          expect(send(suffix, "true")).toEqual({ device: undefined, messages: [] });
+        }
+        expect(bridge.reseed()).toEqual([]);
+        expect(send("relay/power/$datatype", "boolean").messages).toHaveLength(2);
+      }
+    },
+  );
+
+  it("retries discarded legacy discovery on values or metadata, never on a set command", () => {
+    const bridge = new HomieHaDiscoveryBridge({ autoApply: false });
+    const send = (suffix: string, payload: string) =>
+      bridge.ingest({ topic: "homie/legacy/" + suffix, payload }).messages;
+    send("$homie", "4.0.0");
+    expect(send("relay/power/$datatype", "boolean")).toHaveLength(2);
+    expect(bridge.discard()).toBe(1);
+    expect(send("relay/power/set", "true")).toEqual([]);
+    expect(send("relay/power", "true")).toHaveLength(2);
+    expect(bridge.discard()).toBe(1);
+    expect(send("relay/power/$datatype", "boolean")).toHaveLength(2);
+    expect(bridge.commit()).toBe(1);
+    expect(send("relay/power", "false")).toEqual([]);
   });
 
   it("cancels uncommitted discovery when a model becomes incomplete", () => {

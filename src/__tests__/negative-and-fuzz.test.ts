@@ -182,19 +182,22 @@ describe("negative Homie discovery scenarios", () => {
     expectCleanupMessages(messages, "homie_homie_array_v3");
   });
 
-  it("does not publish legacy array nodes with invalid ranges", () => {
-    const bridge = new HomieHaDiscoveryBridge();
-    const result = bridge.ingest({
-      topic: "homie/bad-array/relay/$array",
-      payload: "2-1",
-      retain: true,
-    });
+  it.each(["2-1", "1-2-3", "-1", "1-", "0-1.5", "9007199254740992-9007199254740992"])(
+    "rejects invalid legacy array range %s",
+    (range) => {
+      const bridge = new HomieHaDiscoveryBridge();
+      const result = bridge.ingest({
+        topic: "homie/bad-array/relay/$array",
+        payload: range,
+        retain: true,
+      });
 
-    expect(result.messages).toEqual([]);
-    expect(result.warnings).toEqual([
-      "Ignored invalid legacy Homie array range '2-1' for 'bad-array/relay'.",
-    ]);
-  });
+      expect(result.messages).toEqual([]);
+      expect(result.warnings).toEqual([
+        `Ignored invalid legacy Homie array range '${range}' for 'bad-array/relay'.`,
+      ]);
+    },
+  );
 
   it("is idempotent for duplicate retained legacy metadata replays", () => {
     const bridge = new HomieHaDiscoveryBridge();
