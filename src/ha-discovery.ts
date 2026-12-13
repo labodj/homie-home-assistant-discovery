@@ -1,11 +1,10 @@
+import { compileRules, matchRules } from "./discovery-rules";
 import type {
   DiscoveryMessage,
   DiscoveryCategory,
   CommandableBooleanPlatform,
   CommandableBooleanPlatformMode,
   DeviceDiscoveryOverride,
-  DiscoveryMappingRule,
-  DiscoveryMappingRuleMatcher,
   HomeAssistantOrigin,
   HomeAssistantPlatform,
   HomieAvailabilityOptions,
@@ -19,6 +18,7 @@ import { isRecord, toObjectIdSegment } from "./utils";
 import { PACKAGE_VERSION } from "./version";
 
 interface ResolvedDiscoveryOptions {
+  rules: ReturnType<typeof compileRules>;
   discoveryPrefix: string;
   idPrefix: string;
   manufacturer: string;
@@ -169,33 +169,35 @@ export const normalizeDiscoveryPrefix = (value: string): string => {
 
 export const resolveDiscoveryOptions = (
   options: HomieHaDiscoveryOptions,
-): ResolvedDiscoveryOptions => ({
-  discoveryPrefix: normalizeDiscoveryPrefix(options.discoveryPrefix ?? "homeassistant"),
-  idPrefix: options.idPrefix ?? "homie",
-  manufacturer: options.manufacturer ?? "Homie",
-  model: options.model ?? "Homie MQTT Device",
-  origin: options.origin ?? {
-    name: "homie-home-assistant-discovery",
-    sw_version: PACKAGE_VERSION,
-    support_url: "https://github.com/labodj/homie-home-assistant-discovery",
-  },
-  includeStateSensor: options.includeStateSensor ?? true,
-  includeAttributeDiagnostics: options.includeAttributeDiagnostics ?? true,
-  defaultCommandableBooleanPlatform: normalizeCommandableBooleanPlatform(
-    options.defaultCommandableBooleanPlatform,
-  ),
-  autoApply: options.autoApply ?? true,
-  availability: {
-    topic: options.availability?.topic ?? "{baseTopic}/$state",
-    template: options.availability?.template ?? "{{ 'online' if value == 'ready' else 'offline' }}",
-    payloadAvailable: options.availability?.payloadAvailable ?? "online",
-    payloadNotAvailable: options.availability?.payloadNotAvailable ?? "offline",
-  },
-  // Normalize caller-provided overrides once at the API boundary. This keeps the
-  // mapper code working with one canonical shape, regardless of whether the
-  // user used compact shortcuts or fully expanded exact overrides.
-  overrides: options.overrides ? validateDiscoveryOverrides(options.overrides) : undefined,
-});
+): ResolvedDiscoveryOptions => {
+  const overrides = options.overrides ? validateDiscoveryOverrides(options.overrides) : undefined;
+  return {
+    discoveryPrefix: normalizeDiscoveryPrefix(options.discoveryPrefix ?? "homeassistant"),
+    idPrefix: options.idPrefix ?? "homie",
+    manufacturer: options.manufacturer ?? "Homie",
+    model: options.model ?? "Homie MQTT Device",
+    origin: options.origin ?? {
+      name: "homie-home-assistant-discovery",
+      sw_version: PACKAGE_VERSION,
+      support_url: "https://github.com/labodj/homie-home-assistant-discovery",
+    },
+    includeStateSensor: options.includeStateSensor ?? true,
+    includeAttributeDiagnostics: options.includeAttributeDiagnostics ?? true,
+    defaultCommandableBooleanPlatform: normalizeCommandableBooleanPlatform(
+      options.defaultCommandableBooleanPlatform,
+    ),
+    autoApply: options.autoApply ?? true,
+    availability: {
+      topic: options.availability?.topic ?? "{baseTopic}/$state",
+      template:
+        options.availability?.template ?? "{{ 'online' if value == 'ready' else 'offline' }}",
+      payloadAvailable: options.availability?.payloadAvailable ?? "online",
+      payloadNotAvailable: options.availability?.payloadNotAvailable ?? "offline",
+    },
+    overrides,
+    rules: compileRules(overrides?.rules),
+  };
+};
 
 const createDeviceTemplateContext = (
   device: Pick<NormalizedHomieDevice, "baseTopic" | "deviceId"> & { majorVersion?: number },
@@ -346,44 +348,6 @@ const getExactPropertyOverride = (
   );
 };
 
-const stripRuleMatch = (rule: DiscoveryMappingRule): PropertyDiscoveryOverride => {
-  const override: Partial<DiscoveryMappingRule> = { ...rule };
-  delete override.match;
-  return override;
-};
-
-const toGlobRegExp = (pattern: string): RegExp => {
-  const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`^${escaped.replace(/\*/g, ".*").replace(/\?/g, ".")}$`);
-};
-
-const matchesString = (
-  value: string | undefined,
-  matcher: string | string[] | undefined,
-): boolean => {
-  if (matcher === undefined) {
-    return true;
-  }
-  if (value === undefined) {
-    return false;
-  }
-
-  const patterns = Array.isArray(matcher) ? matcher : [matcher];
-  return patterns.some((pattern) => toGlobRegExp(pattern).test(value));
-};
-
-const matchesAnyString = (
-  values: Array<string | undefined>,
-  matcher: string | string[] | undefined,
-): boolean => matcher === undefined || values.some((value) => matchesString(value, matcher));
-
-const matchesScalar = <T>(value: T, matcher: T | T[] | undefined): boolean => {
-  if (matcher === undefined) {
-    return true;
-  }
-  return (Array.isArray(matcher) ? matcher : [matcher]).includes(value);
-};
-
 const hasConfiguredNodeOverride = (
   device: NormalizedHomieDevice,
   property: NormalizedHomieProperty,
@@ -426,62 +390,20 @@ const getNamedNodeStateOverride = (
   return exclusive ? { enabled: false } : undefined;
 };
 
-const matchesRule = (
-  ruleMatch: DiscoveryMappingRuleMatcher,
-  device: NormalizedHomieDevice,
-  property: NormalizedHomieProperty,
-  options: ResolvedDiscoveryOptions,
-): boolean => {
-  const baseLegacyArrayNodeId = property.nodeId.replace(/_\d+$/, "");
-  const nodeIdMatches =
-    baseLegacyArrayNodeId === property.nodeId
-      ? [property.nodeId]
-      : [property.nodeId, baseLegacyArrayNodeId];
-  const pathMatches = nodeIdMatches.map((nodeId) => `${nodeId}/${property.propertyId}`);
-
-  return (
-    matchesString(device.baseTopic, ruleMatch.baseTopic) &&
-    matchesString(device.deviceId, ruleMatch.deviceId) &&
-    matchesScalar(device.majorVersion, ruleMatch.majorVersion) &&
-    matchesAnyString(nodeIdMatches, ruleMatch.nodeId) &&
-    matchesString(property.propertyId, ruleMatch.propertyId) &&
-    matchesAnyString(pathMatches, ruleMatch.path) &&
-    matchesString(property.nodeName, ruleMatch.nodeName) &&
-    matchesString(property.nodeType, ruleMatch.nodeType) &&
-    matchesString(property.propertyName, ruleMatch.propertyName) &&
-    matchesScalar(property.datatype, ruleMatch.datatype) &&
-    matchesScalar(property.settable, ruleMatch.settable) &&
-    matchesScalar(property.retained, ruleMatch.retained) &&
-    matchesString(property.unit, ruleMatch.unit) &&
-    matchesScalar(hasConfiguredNodeOverride(device, property, options), ruleMatch.configuredNode)
-  );
-};
-
-const getRulePropertyOverride = (
-  device: NormalizedHomieDevice,
-  property: NormalizedHomieProperty,
-  options: ResolvedDiscoveryOptions,
-): PropertyDiscoveryOverride | undefined => {
-  const matchingRules =
-    options.overrides?.rules?.filter((rule) =>
-      matchesRule(rule.match, device, property, options),
-    ) ?? [];
-  if (matchingRules.length === 0) {
-    return undefined;
-  }
-
-  // Rules are a cascade: broad rules can set defaults and later, narrower rules
-  // can refine them. Exact device/node/property overrides still win afterward.
-  return Object.assign({}, ...matchingRules.map(stripRuleMatch)) as PropertyDiscoveryOverride;
-};
-
 const getPropertyOverride = (
   device: NormalizedHomieDevice,
   property: NormalizedHomieProperty,
   options: ResolvedDiscoveryOptions,
 ): PropertyDiscoveryOverride | undefined => {
   const shortcutOverride = getNamedNodeStateOverride(device, property, options);
-  const ruleOverride = getRulePropertyOverride(device, property, options);
+  const ruleOverride = options.rules.length
+    ? matchRules(
+        options.rules,
+        device,
+        property,
+        hasConfiguredNodeOverride(device, property, options),
+      )
+    : undefined;
   const exactOverride = getExactPropertyOverride(device, property, options);
   if (!shortcutOverride && !ruleOverride) {
     return exactOverride;
