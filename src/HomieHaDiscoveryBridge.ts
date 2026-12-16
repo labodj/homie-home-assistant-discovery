@@ -19,7 +19,7 @@ import type {
   NormalizedHomieDevice,
   NormalizedHomieProperty,
 } from "./types";
-import { HOMIE_ID_PATTERN, payloadToString, toObjectIdSegment } from "./utils";
+import { HOMIE_ID_PATTERN, HOMIE_V5_ID_PATTERN, payloadToString, toObjectIdSegment } from "./utils";
 
 interface DevicePublicationState {
   device: Pick<NormalizedHomieDevice, "baseTopic" | "deviceId">;
@@ -33,7 +33,7 @@ interface PendingPublication {
 
 interface V5DeviceState {
   description?: NormalizedHomieDevice;
-  retryPublication?: boolean;
+  descriptionPayload?: string;
   attributes: Map<string, NormalizedHomieProperty>;
   deviceMetadata: Partial<Pick<NormalizedHomieDevice, "firmwareName" | "mac" | "swVersion">>;
 }
@@ -356,6 +356,20 @@ export class HomieHaDiscoveryBridge {
   private readonly legacyCollector = new LegacyHomieCollector();
   private readonly publicationState = new Map<string, DevicePublicationState>();
   private readonly pendingPublications = new Map<string, PendingPublication>();
+  // A broker can retain the first message of a batch. Keep enough information
+  // to undo those components without treating a partial payload as committed.
+  private readonly partial = new Map<
+    string,
+    {
+      device: DevicePublicationState["device"];
+      topics: Set<string>;
+      platforms?: Record<string, HomeAssistantPlatform>;
+    }
+  >();
+  // A discarded delete may have cleared only part of a retained batch. Keep
+  // its intent separate from committed data until all tombstones are confirmed.
+  private readonly withdrawals = new Set<string>();
+  private readonly retries = new Set<string>();
   private readonly v5Devices = new Map<string, V5DeviceState>();
 
   public constructor(options: HomieHaDiscoveryOptions = {}) {
@@ -382,6 +396,9 @@ export class HomieHaDiscoveryBridge {
         this.publicationState.delete(topic);
       }
 
+      this.withdrawals.delete(topic);
+      this.partial.delete(topic);
+      this.retries.delete(topic);
       this.pendingPublications.delete(topic);
       committed += 1;
     }
@@ -389,23 +406,66 @@ export class HomieHaDiscoveryBridge {
     return committed;
   }
 
-  public discard(baseTopic?: string): number {
+  /** Manual publishers can report the topics acknowledged before a batch failed. */
+  public discard(baseTopic?: string, publishedTopics: readonly string[] = []): number {
     const targets =
       baseTopic === undefined ? Array.from(this.pendingPublications.keys()) : [baseTopic];
     let discarded = 0;
     for (const topic of targets) {
-      if (this.pendingPublications.delete(topic)) {
-        const state = this.v5Devices.get(topic);
-        if (state) state.retryPublication = true;
+      const pending = this.pendingPublications.get(topic);
+      if (pending) {
+        if (publishedTopics.length && pending.nextState) {
+          const { device, lastComponentPlatforms } = pending.nextState;
+          const allowed = buildCleanupMessages(device, this.options);
+          const topics = this.partial.get(topic)?.topics ?? new Set<string>();
+          for (const { topic: destination } of allowed) {
+            if (publishedTopics.includes(destination)) topics.add(destination);
+          }
+          if (topics.size) {
+            const platforms = publishedTopics.includes(allowed[0].topic)
+              ? lastComponentPlatforms
+              : this.partial.get(topic)?.platforms;
+            this.partial.set(topic, { device, topics, platforms });
+          }
+        }
+        this.pendingPublications.delete(topic);
+        this.retries.add(topic);
         discarded += 1;
       }
     }
     return discarded;
   }
 
+  /** Stage previously discarded removals for manual publishers, one batch per device. */
+  public retryCleanups(): Array<{ baseTopic: string; messages: DiscoveryMessage[] }> {
+    const batches = [];
+    for (const baseTopic of this.withdrawals) {
+      if (!this.pendingPublications.has(baseTopic)) {
+        const messages = this.withdrawDiscovery(baseTopic);
+        if (messages.length) batches.push({ baseTopic, messages });
+      }
+    }
+    return batches;
+  }
+
+  private isConfirmed(base: string): boolean {
+    return (
+      this.publicationState.has(base) &&
+      !this.pendingPublications.has(base) &&
+      !this.withdrawals.has(base) &&
+      !this.retries.has(base)
+    );
+  }
+
   public reseed(): DiscoveryMessage[] {
     return Array.from(this.publicationState.values()).flatMap((state) =>
-      restoreDiscoveryMessages(state.lastSignature),
+      this.withdrawals.has(state.device.baseTopic)
+        ? []
+        : restoreDiscoveryMessages(
+            state.lastSignature,
+            this.partial.get(state.device.baseTopic)?.platforms,
+            state.lastComponentPlatforms,
+          ),
     );
   }
 
@@ -430,7 +490,8 @@ export class HomieHaDiscoveryBridge {
       return { messages, warnings: [`Ignored non-Homie topic '${input.topic}'.`], logs };
     }
 
-    if (!HOMIE_ID_PATTERN.test(parsedTopic.deviceId)) {
+    const validId = parsedTopic.kind === "v5" ? HOMIE_V5_ID_PATTERN : HOMIE_ID_PATTERN;
+    if (!validId.test(parsedTopic.deviceId)) {
       return {
         messages,
         warnings: [`Ignored Homie device '${parsedTopic.deviceId}' because id is invalid.`],
@@ -443,13 +504,19 @@ export class HomieHaDiscoveryBridge {
       // Manual publishers can retry a discarded batch on the next value. Commands
       // never trigger discovery, and $fw and $stats are device metadata.
       if (suffix.length === 3 && !suffix[2].startsWith("$")) return result;
-      if (
-        this.options.autoApply &&
-        suffix.length === 2 &&
-        !suffix[0].startsWith("$") &&
-        !suffix[1].startsWith("$")
-      )
-        return result;
+      if (!this.retries.has(parsedTopic.baseTopic)) {
+        if (suffix.length === 2 && !suffix[0].startsWith("$") && !suffix[1].startsWith("$"))
+          return result;
+        if (input.payload.length > 0) {
+          if (suffix.length === 1 && suffix[0] === "$state") return result;
+          if (
+            suffix.length === 2 &&
+            suffix[0] === "$stats" &&
+            this.legacyCollector.hasStat(parsedTopic.baseTopic, suffix[1])
+          )
+            return result;
+        }
+      }
     }
 
     const payload = payloadToString(input.payload);
@@ -483,6 +550,13 @@ export class HomieHaDiscoveryBridge {
         return result;
       }
 
+      // A retained description is often replayed on reconnect. A matching
+      // payload is final only after the publisher has confirmed the batch.
+      const base = parsedTopic.baseTopic;
+      if (this.v5Devices.get(base)?.descriptionPayload === payload && this.isConfirmed(base)) {
+        return result;
+      }
+
       const parsedDescription = parseHomieV5Description(
         parsedTopic.deviceId,
         parsedTopic.baseTopic,
@@ -508,7 +582,9 @@ export class HomieHaDiscoveryBridge {
           payload,
         );
       }
-      messages.push(...this.publishV5Device(parsedTopic.baseTopic, result));
+      messages.push(...this.publishV5Device(base, result));
+      // Descriptions with warnings must still report them when replayed.
+      v5State.descriptionPayload = warnings.length || result.validationErrors ? undefined : payload;
       return result;
     }
 
@@ -528,13 +604,19 @@ export class HomieHaDiscoveryBridge {
         parsedTopic.suffix,
         payload,
       );
-      if (changed || this.v5Devices.get(parsedTopic.baseTopic)?.retryPublication) {
+      if (changed || this.retries.has(parsedTopic.baseTopic)) {
         messages.push(...this.publishV5Device(parsedTopic.baseTopic, result));
       }
       return result;
     }
 
     if (parsedTopic.kind === "legacy") {
+      const base = parsedTopic.baseTopic;
+      if (
+        this.isConfirmed(base) &&
+        this.legacyCollector.matchesMetadata(base, parsedTopic.suffix, payload)
+      )
+        return result;
       const legacyUpdate = this.legacyCollector.update(
         parsedTopic.baseTopic,
         parsedTopic.deviceId,
@@ -558,7 +640,7 @@ export class HomieHaDiscoveryBridge {
 
   /** Forget a single device and return retained cleanup messages when needed. */
   public removeDevice(baseTopic: string, deviceId: string): DiscoveryMessage[] {
-    const published = this.publicationState.get(baseTopic);
+    const published = this.publicationState.get(baseTopic) ?? this.partial.get(baseTopic);
     if (published && published.device.deviceId !== deviceId) return [];
     this.legacyCollector.removeDevice(baseTopic);
     this.v5Devices.delete(baseTopic);
@@ -568,18 +650,24 @@ export class HomieHaDiscoveryBridge {
   private withdrawDiscovery(baseTopic: string): DiscoveryMessage[] {
     const state = this.publicationState.get(baseTopic);
     this.pendingPublications.delete(baseTopic);
-    // Only withdraw topics derived from the previously validated, committed device.
-    const messages = state?.lastComponentPlatforms
-      ? buildCleanupMessages(state.device, this.options)
-      : [];
-
-    if (!state?.lastComponentPlatforms) {
+    this.retries.delete(baseTopic);
+    const partial = this.partial.get(baseTopic);
+    const device = state?.device ?? partial?.device;
+    if (!device) return [];
+    // Restrict cleanup to validated discovery destinations, even when a manual
+    // publisher supplies its own list of acknowledged topics.
+    const messages = buildCleanupMessages(device, this.options).filter(
+      (message) => state || partial?.topics.has(message.topic),
+    );
+    if (!messages.length) {
+      this.partial.delete(baseTopic);
       return [];
     }
 
     if (this.options.autoApply) {
       this.publicationState.delete(baseTopic);
     } else {
+      this.withdrawals.add(baseTopic);
       this.pendingPublications.set(baseTopic, { nextState: undefined });
     }
 
@@ -588,14 +676,14 @@ export class HomieHaDiscoveryBridge {
 
   /** Clear all remembered devices and return retained cleanup messages. */
   public reset(): DiscoveryMessage[] {
-    const cleanupMessages = Array.from(this.publicationState.values()).flatMap((state) =>
-      state.lastComponentPlatforms ? buildCleanupMessages(state.device, this.options) : [],
-    );
     this.legacyCollector.clear();
     this.v5Devices.clear();
-    this.publicationState.clear();
+    this.retries.clear();
     this.pendingPublications.clear();
-    return cleanupMessages;
+    // In manual mode a reset is also a batch of retained removals. Each
+    // device remains recoverable until the publisher confirms its cleanup.
+    const topics = new Set([...this.publicationState.keys(), ...this.partial.keys()]);
+    return [...topics].flatMap((topic) => this.withdrawDiscovery(topic));
   }
 
   private getOrCreateV5State(baseTopic: string): V5DeviceState {
@@ -672,7 +760,6 @@ export class HomieHaDiscoveryBridge {
       return [];
     }
 
-    state.retryPublication = false;
     const attributes = [
       ...buildV5DescriptionDiagnostics(state.description),
       ...Array.from(state.attributes.values()),
@@ -694,9 +781,18 @@ export class HomieHaDiscoveryBridge {
 
   private publishDevice(device: NormalizedHomieDevice, result: IngestResult): DiscoveryMessage[] {
     const previous = this.publicationState.get(device.baseTopic);
-    const built = buildDiscoveryMessages(device, this.options, previous?.lastComponentPlatforms);
+    const partial = this.partial.get(device.baseTopic)?.platforms;
+    const known = partial
+      ? { ...previous?.lastComponentPlatforms, ...partial }
+      : previous?.lastComponentPlatforms;
+    const built = buildDiscoveryMessages(device, this.options, known);
 
-    if (built.signature === previous?.lastSignature) {
+    // Even the same signature must repair a partial removal or failed restore.
+    if (
+      built.signature === previous?.lastSignature &&
+      !this.withdrawals.has(device.baseTopic) &&
+      !this.retries.has(device.baseTopic)
+    ) {
       if (!this.options.autoApply) {
         this.pendingPublications.delete(device.baseTopic);
       }
@@ -720,6 +816,8 @@ export class HomieHaDiscoveryBridge {
       return [];
     }
 
+    this.withdrawals.delete(device.baseTopic);
+    this.retries.delete(device.baseTopic);
     this.stagePublication(device.baseTopic, { nextState });
 
     result.logs.push(`Generated Home Assistant discovery for '${device.deviceId}'.`);

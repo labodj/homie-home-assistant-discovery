@@ -88,6 +88,10 @@ The default mapping is designed to be useful without configuration:
 - Homie v3.0.1 and v4.0.0 retained topic metadata is collected safely, even when
   the broker replays topics out of order.
 - Homie v5.x `$description` documents are parsed directly.
+- Repeated metadata reuses confirmed state. The MQTT adapter retries
+  incomplete removals before restoring confirmed devices on reconnect.
+  [Manual publishers](https://github.com/labodj/homie-home-assistant-discovery/blob/main/docs/USAGE.md#reset)
+  can report which topics were acknowledged.
 - Stable Home Assistant `unique_id`, `default_entity_id`, availability and MQTT
   topics are generated.
 - Read-only booleans become `binary_sensor`.

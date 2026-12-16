@@ -148,7 +148,7 @@ export class HomieHaDiscoveryMqttBridge {
 
     client.on("connect", () => {
       if (!this.acceptingInput || this.client !== client) return;
-      this.enqueueTask(() => this.handleConnected());
+      this.enqueueTask(() => this.reseedState());
     });
     client.on("reconnect", () => {
       if (!this.acceptingInput || this.client !== client) return;
@@ -156,7 +156,16 @@ export class HomieHaDiscoveryMqttBridge {
     });
 
     try {
-      await this.subscribeHomieTopics();
+      // Restore the previous session before processing retained metadata. Some clients
+      // deliver it during subscribeAsync. Replaying afterwards would publish it twice.
+      const subscribed = Promise.resolve().then(() => this.subscribeHomieTopics());
+      this.enqueueTask(() =>
+        subscribed.then(
+          () => this.reseedState(),
+          () => undefined,
+        ),
+      );
+      await subscribed;
     } catch (error) {
       await this.disconnect();
       throw error;
@@ -222,11 +231,21 @@ export class HomieHaDiscoveryMqttBridge {
     );
   }
 
-  private async handleConnected(): Promise<void> {
-    await this.reseedState();
+  private async retryCleanups(): Promise<void> {
+    for (const { baseTopic, messages } of this.discoveryBridge.retryCleanups()) {
+      try {
+        await this.publishMessages(messages, { commit: true, baseTopic });
+      } catch (error) {
+        this.metrics.publishFailures += 1;
+        this.options.logger?.error?.(
+          `Discovery removal for '${baseTopic}' will retry: ${String(error)}`,
+        );
+      }
+    }
   }
 
   private async reseedState(): Promise<void> {
+    await this.retryCleanups();
     const reseedMessages = this.discoveryBridge.reseed();
     if (reseedMessages.length === 0) {
       return;
@@ -249,13 +268,23 @@ export class HomieHaDiscoveryMqttBridge {
       return;
     }
 
-    for (const message of messages) {
-      await client.publishAsync(message.topic, toMqttPayload(message), {
-        qos: message.qos,
-        retain: message.retain,
-      });
-      this.metrics.messagesPublished += 1;
-      this.options.logger?.debug?.(`Published discovery message to '${message.topic}'.`);
+    let confirmed = 0;
+    try {
+      for (const message of messages) {
+        await client.publishAsync(message.topic, toMqttPayload(message), {
+          qos: message.qos,
+          retain: message.retain,
+        });
+        confirmed++;
+        this.metrics.messagesPublished += 1;
+        this.options.logger?.debug?.(`Published discovery message to '${message.topic}'.`);
+      }
+    } catch (error) {
+      if (options.commit && options.baseTopic) {
+        const topics = messages.slice(0, confirmed).map((message) => message.topic);
+        this.metrics.discards += this.discoveryBridge.discard(options.baseTopic, topics);
+      }
+      throw error;
     }
 
     if (options.commit && options.baseTopic) {
@@ -297,9 +326,6 @@ export class HomieHaDiscoveryMqttBridge {
         baseTopic: affectedBaseTopic,
       });
     } catch (error: unknown) {
-      if (affectedBaseTopic) {
-        this.metrics.discards += this.discoveryBridge.discard(affectedBaseTopic);
-      }
       this.metrics.publishFailures += 1;
       this.options.logger?.error?.(
         `Failed to process MQTT message '${input.topic}': ${

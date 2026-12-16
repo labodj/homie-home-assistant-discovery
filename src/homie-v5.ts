@@ -1,5 +1,5 @@
 import type { HomieDatatype, NormalizedHomieDevice, NormalizedHomieProperty } from "./types";
-import { HOMIE_ID_PATTERN, isRecord, normalizeOptionalString } from "./utils";
+import { HOMIE_V5_ID_PATTERN, isRecord, normalizeOptionalString } from "./utils";
 
 export type ParseHomieV5DescriptionResult =
   | { ok: true; device: NormalizedHomieDevice; warnings: string[] }
@@ -80,7 +80,7 @@ export function parseHomieV5Description(
   const extensions = normalizeStringArray(parsedPayload.extensions);
 
   for (const [nodeId, rawNode] of Object.entries(rawNodes)) {
-    if (!HOMIE_ID_PATTERN.test(nodeId)) {
+    if (!HOMIE_V5_ID_PATTERN.test(nodeId)) {
       warnings.push(`Ignored Homie v5 node '${deviceId}/${nodeId}' because the id is invalid.`);
       continue;
     }
@@ -92,7 +92,7 @@ export function parseHomieV5Description(
 
     const rawProperties = isRecord(rawNode.properties) ? rawNode.properties : {};
     for (const [propertyId, rawProperty] of Object.entries(rawProperties)) {
-      if (!HOMIE_ID_PATTERN.test(propertyId)) {
+      if (!HOMIE_V5_ID_PATTERN.test(propertyId)) {
         warnings.push(
           `Ignored Homie v5 property '${deviceId}/${nodeId}/${propertyId}' because the id is invalid.`,
         );

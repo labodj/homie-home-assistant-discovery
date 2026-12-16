@@ -247,8 +247,20 @@ and require one-time manual cleanup.
 const cleanupMessages = bridge.reset();
 ```
 
-`reset()` clears in-memory state and returns retained cleanup messages for
-devices that were previously published.
+`reset()` clears the collected metadata and returns retained cleanup messages for
+previously published devices. With `autoApply: false`, confirm completed removals
+with `commit(baseTopic)`. On failure call `discard(baseTopic, publishedTopics)`,
+where `publishedTopics` lists only the topics acknowledged by the broker for
+that device in this batch. Use an empty array if none succeeded. This lets
+the mapper remove entities from a partially published replacement, including
+a failed first publication. Call `retryCleanups()` to stage pending removals.
+Publish each batch in order and commit it separately. Keep the same instance
+until the retry completes.
+
+The MQTT adapter tracks successful messages for you. It retries pending
+deletions on reconnect or when restarting the same adapter. Replaying a
+confirmed update can include a transitional removal before the stable
+configuration. A fresh process has no history of partial publications.
 
 ## Programmatic MQTT Adapter
 
@@ -296,13 +308,8 @@ const subscriptions = buildHomieMqttSubscriptions({
 
 ## Runtime Package Version
 
-Generated Home Assistant discovery payloads include `origin.sw_version` from
-the package version when the default origin is used. The value is generated into
-`src/version.ts` by:
-
-```bash
-npm run sync:version
-```
+The default Home Assistant discovery origin takes `sw_version` directly from
+the installed package's `package.json`. A wrapper can supply its own origin.
 
 ## Local Package Verification
 

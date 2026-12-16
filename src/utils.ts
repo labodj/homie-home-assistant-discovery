@@ -1,4 +1,6 @@
-export const HOMIE_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+// Legacy array syntax has its own grammar. V5 allows hyphens at any position.
+export const HOMIE_V5_ID_PATTERN = /^[a-z0-9-]+$/;
+export const HOMIE_ID_PATTERN = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
 
 export const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -48,6 +50,11 @@ export const toObjectIdSegment = (value: string): string => {
     .replace(/^_+|_+$/g, "");
   return normalized.length > 0 ? normalized : "unknown";
 };
+
+/** Preserve the old slug for every previously accepted identifier. The double
+ * underscore cannot occur inside a normalized slug, so -hall and hall remain distinct. */
+export const homieObjectId = (id: string): string =>
+  /^-|--|-$/.test(id) ? "hex__" + Buffer.from(id, "ascii").toString("hex") : toObjectIdSegment(id);
 
 export const uniqueSorted = (values: string[]): string[] =>
   Array.from(new Set(values)).sort((left, right) => left.localeCompare(right));

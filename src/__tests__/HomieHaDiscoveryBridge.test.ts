@@ -1,5 +1,6 @@
 import { HomieHaDiscoveryBridge } from "../HomieHaDiscoveryBridge";
 import { LegacyHomieCollector } from "../legacy-collector";
+import * as homieV5 from "../homie-v5";
 
 const buildDescription = (
   properties: Record<string, unknown>,
@@ -875,21 +876,31 @@ describe("HomieHaDiscoveryBridge", () => {
     );
   });
 
-  it("is idempotent for unchanged descriptions", () => {
-    const bridge = new HomieHaDiscoveryBridge();
+  it("only skips repeated v5 descriptions after the batch is confirmed", () => {
+    const bridge = new HomieHaDiscoveryBridge({ autoApply: false });
+    const base = "homie/5/kitchen";
     const input = {
-      topic: "homie/5/kitchen/$description",
-      payload: buildDescription({
-        state: {
-          datatype: "boolean",
-          settable: true,
-        },
-      }),
+      topic: base + "/$description",
+      payload: buildDescription({ state: { datatype: "boolean", settable: true } }),
       retain: true,
     };
-
-    expect(bridge.ingest(input).messages).toHaveLength(2);
-    expect(bridge.ingest(input).messages).toHaveLength(0);
+    const parse = jest.spyOn(homieV5, "parseHomieV5Description");
+    try {
+      const first = bridge.ingest(input).messages;
+      expect(first).toHaveLength(2);
+      expect(bridge.discard(base)).toBe(1);
+      expect(bridge.ingest(input).messages).toEqual(first);
+      expect(bridge.commit(base)).toBe(1);
+      parse.mockClear();
+      for (let i = 0; i < 100; i++) expect(bridge.ingest(input).messages).toHaveLength(0);
+      expect(parse).not.toHaveBeenCalled();
+      expect(bridge.reseed()).toEqual(first);
+      expect(bridge.ingest({ ...input, payload: "" }).messages).toHaveLength(2);
+      bridge.discard(base);
+      expect(bridge.ingest(input).messages).toEqual(first);
+    } finally {
+      parse.mockRestore();
+    }
   });
 
   it("emits cleanup messages when a published device is removed", () => {
@@ -1054,7 +1065,12 @@ describe("HomieHaDiscoveryBridge", () => {
       send("$nodes", "relay");
       expect(send("$homie", version).messages).toHaveLength(2);
       for (const deletion of ["relay/$properties", "$nodes"]) {
+        send("relay/power/$name", "Power");
         expect(send(deletion, "").messages).toHaveLength(2);
+        for (const suffix of ["relay/power/$name", "relay/power/$unit", "relay/power/$format"]) {
+          expect(send(suffix, "")).toEqual({ device: undefined, messages: [] });
+        }
+        expect(send("relay/power/$settable", "invalid").messages).toEqual([]);
         for (const suffix of ["relay/power", "relay/power/set", "relay/power/$unknown"]) {
           expect(send(suffix, "true")).toEqual({ device: undefined, messages: [] });
         }
@@ -1254,4 +1270,214 @@ describe("HomieHaDiscoveryBridge", () => {
     );
     expect(result.messages[0]?.topic).toBe("homeassistant/device/acme_kitchen/config");
   });
+});
+
+it.each([1, 2])("undoes new components after %i messages of a replacement reach MQTT", (sent) => {
+  const bridge = new HomieHaDiscoveryBridge({ autoApply: false });
+  const base = "homie/5/kitchen";
+  const send = (name: string) =>
+    bridge.ingest({
+      topic: base + "/$description",
+      payload: buildDescription({ [name]: { datatype: "boolean", settable: true } }),
+    }).messages;
+  const original = send("state");
+  bridge.commit(base);
+  const replacement = send("temporary");
+  expect(replacement).toHaveLength(3);
+  bridge.discard(
+    base,
+    replacement.slice(0, sent).map((message) => message.topic),
+  );
+  for (const recovery of [bridge.reseed(), send("state")]) {
+    expect(recovery).toHaveLength(3);
+    expect(recovery[0]?.payload).toMatchObject({
+      components: { homie_homie_5_kitchen_relay_temporary: { platform: "switch" } },
+    });
+    expect(recovery.slice(1)).toEqual(original);
+  }
+  bridge.commit(base);
+  expect(bridge.reseed()).toEqual(original);
+  expect(send("state")).toEqual([]);
+});
+
+it("removes a first partial component when the next valid description is different", () => {
+  const bridge = new HomieHaDiscoveryBridge({ autoApply: false });
+  const base = "homie/5/hall";
+  const topic = base + "/$description";
+  const first = bridge.ingest({
+    topic,
+    payload: buildDescription({ initial: { datatype: "boolean" } }),
+  }).messages;
+  bridge.discard(base, [first[0].topic, "unrelated/topic"]);
+  const retry = bridge.ingest({
+    topic,
+    payload: buildDescription({ current: { datatype: "boolean" } }),
+  }).messages;
+  expect(retry).toHaveLength(3);
+  expect(retry[0]?.payload).toMatchObject({
+    components: { homie_homie_5_hall_relay_initial: { platform: "binary_sensor" } },
+  });
+  bridge.discard(
+    base,
+    retry.map((message) => message.topic),
+  );
+  expect(bridge.reset().map((message) => message.topic)).toEqual(
+    first.map((message) => message.topic),
+  );
+});
+
+it("lets a fresh description supersede a discarded withdrawal even when identical", () => {
+  const bridge = new HomieHaDiscoveryBridge({ autoApply: false });
+  const base = "homie/5/kitchen";
+  const input = {
+    topic: base + "/$description",
+    payload: buildDescription({ state: { datatype: "boolean" } }),
+  };
+  const original = bridge.ingest(input).messages;
+  bridge.commit(base);
+  expect(bridge.ingest({ ...input, payload: "" }).messages).toHaveLength(2);
+  bridge.discard(base);
+  expect(bridge.reseed()).toEqual([]);
+  expect(bridge.ingest(input).messages).toEqual(original);
+  // The replacement itself can fail after only one retained topic was restored.
+  bridge.discard(base);
+  expect(bridge.ingest(input).messages).toEqual(original);
+  bridge.commit(base);
+  expect(bridge.retryCleanups()).toEqual([]);
+  expect(bridge.reseed()).toEqual(original);
+});
+
+it("keeps historical object IDs distinct from extended v5 device, node and property IDs", () => {
+  const bridge = new HomieHaDiscoveryBridge({ includeAttributeDiagnostics: false });
+  const payload = JSON.stringify({
+    homie: "5.0",
+    version: 1,
+    nodes: {
+      "a-b": { properties: { c: { datatype: "boolean" }, "-c": { datatype: "boolean" } } },
+      "a--b": { properties: { c: { datatype: "boolean" } } },
+    },
+  });
+  const publication = (device: string) =>
+    bridge.ingest({ topic: "homie/5/" + device + "/$description", payload });
+  const old = publication("hall");
+  expect(old.messages[0]?.topic).toBe("homeassistant/device/homie_homie_5_hall/config");
+  const config = old.messages[0]?.payload as {
+    components: Record<string, { unique_id: string; state_topic: string }>;
+  };
+  expect(config.components.homie_homie_5_hall_a_b_c).toBeDefined();
+  const values = Object.values(config.components).filter((value) =>
+    value.state_topic?.includes("/a-"),
+  );
+  expect(new Set(values.map((value) => value.unique_id)).size).toBe(3);
+  const extended = ["-hall", "hall-", "a--b", "a-b", "--", "-", "hex-2d"].map(publication);
+  const discoveryTopics = new Set<string>();
+  const defaults = new Set<string>();
+  for (const result of [old, ...extended]) {
+    expect(result.messages).toHaveLength(2);
+    const [device, state] = result.messages;
+    discoveryTopics.add(device.topic);
+    const { components } = device.payload as typeof config;
+    for (const entry of [...Object.values(components), state.payload]) {
+      const { default_entity_id: id } = entry as { default_entity_id: string };
+      expect(id).toMatch(/^[a-z_]+\.[a-z0-9]+(?:_[a-z0-9]+)*$/);
+      expect(defaults.has(id)).toBe(false);
+      defaults.add(id);
+    }
+  }
+  expect(discoveryTopics.size).toBe(extended.length + 1);
+  expect(defaults.has("binary_sensor.homie_homie_5_hall_a_b_c")).toBe(true);
+  expect(bridge.ingest({ topic: "homie/-hall/$homie", payload: "4.0" }).warnings).toHaveLength(1);
+  expect(bridge.ingest({ topic: "homie/5/-hall/$state", payload: "" }).messages[0]?.topic).toBe(
+    extended[0]?.messages[0]?.topic,
+  );
+});
+
+it.each(["3.0.1", "4.0.0"])(
+  "keeps consecutive internal hyphens in %s MQTT topics, including array nodes",
+  (version) => {
+    const bridge = new HomieHaDiscoveryBridge();
+    const base = "homie/front--hall";
+    const send = (suffix: string, payload: string) =>
+      bridge.ingest({ topic: base + "/" + suffix, payload });
+    send("$homie", version);
+    send("$nodes", "side--light[]");
+    send("side--light/$array", "0-0");
+    send("side--light/$properties", "is--on");
+    send("side--light/is--on/$datatype", "boolean");
+    const result = send("side--light_0/$name", "Entrance");
+    const { components } = result.messages[0].payload as {
+      components: Record<string, { default_entity_id: string; state_topic: string }>;
+    };
+    expect(Object.values(components)).toContainEqual(
+      expect.objectContaining({
+        state_topic: base + "/side--light_0/is--on",
+        default_entity_id: expect.stringMatching(
+          /^binary_sensor\.encoded_[a-z0-9]+(?:_[a-z0-9]+)*$/,
+        ),
+      }),
+    );
+    expect(bridge.ingest({ topic: "homie/hall-/$homie", payload: version }).warnings).toHaveLength(
+      1,
+    );
+  },
+);
+
+it.each(["3.0.1", "4.0.0"])(
+  "skips unchanged %s telemetry while allowing a discarded batch to retry",
+  (version) => {
+    const bridge = new HomieHaDiscoveryBridge({ autoApply: false });
+    const send = (suffix: string, payload: string) =>
+      bridge.ingest({ topic: "homie/unit/" + suffix, payload }).messages;
+    send("$homie", version);
+    send("relay/power/$datatype", "boolean");
+    send("$stats/uptime", "1");
+    send("$name", "Panel");
+    send("relay/$name", "Relay");
+    send("relay/power/$name", "Power");
+    send("relay/power/$settable", "false");
+    bridge.commit();
+    const collector = jest.spyOn(LegacyHomieCollector.prototype, "update");
+    try {
+      for (let i = 2; i <= 101; i++) {
+        send("$stats/uptime", String(i));
+        send("$name", "Panel");
+        send("relay/$name", "Relay");
+        send("relay/power/$name", " Power ");
+        send("relay/power/$settable", "false");
+        send("relay/power/$datatype", "boolean");
+        send("$state", "ready");
+        send("relay/power", "true");
+      }
+      expect(collector).not.toHaveBeenCalled();
+      const changed = send("$stats/uptime", "");
+      expect(changed.length).toBeGreaterThan(0);
+      expect(bridge.discard()).toBe(1);
+      expect(send("relay/power", "false")).toEqual(changed);
+      expect(bridge.discard()).toBe(1);
+      expect(send("relay/power/$name", "Power")).toEqual(changed);
+    } finally {
+      collector.mockRestore();
+    }
+  },
+);
+
+it("retries only unconfirmed retained removals after a manual reset", () => {
+  const bridge = new HomieHaDiscoveryBridge({ autoApply: false });
+  for (const id of ["kitchen", "hall"]) {
+    bridge.ingest({
+      topic: "homie/5/" + id + "/$description",
+      payload: buildDescription({ state: { datatype: "boolean" } }),
+    });
+  }
+  expect(bridge.commit()).toBe(2);
+  const removals = bridge.reset();
+  expect(removals).toHaveLength(4);
+  expect(bridge.commit("homie/5/kitchen")).toBe(1);
+  expect(bridge.discard()).toBe(1);
+  expect(bridge.reseed()).toEqual([]);
+  expect(bridge.retryCleanups()).toEqual([
+    { baseTopic: "homie/5/hall", messages: removals.slice(2) },
+  ]);
+  expect(bridge.commit()).toBe(1);
+  expect(bridge.reset()).toEqual([]);
 });

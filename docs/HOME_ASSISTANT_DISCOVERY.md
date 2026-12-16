@@ -464,6 +464,20 @@ returned by `ingest()` and `reseed()` are independent of the stored snapshot.
 When replaying the last committed discovery, `reseed()` rebuilds the messages
 from their MQTT JSON. Optional fields set to `undefined` are omitted.
 
+The MQTT adapter retries interrupted retained deletions before a reconnect replay.
+A manual publisher can call `retryCleanups()` and `commit(baseTopic)` after each
+successful batch or `discard(baseTopic)` after a failure. Devices awaiting removal
+stay out of `reseed()`. A new valid description supersedes an unfinished deletion.
+
+[Homie v3](https://homieiot.github.io/specification/spec-core-v3_0_1/) and
+[Homie v4](https://homieiot.github.io/specification/spec-core-v4_0_0/) allow
+consecutive hyphens inside an ID. [Homie v5](https://homieiot.github.io/specification/spec-core-v5_0_0/)
+also allows them at either end. Previously supported IDs keep their discovery
+topics and identifiers. For newly accepted IDs, Discovery uses `hex__` plus
+the ASCII bytes in hex to distinguish names such as `a-b` and `a--b`. The
+suggested Home Assistant entity ID uses a separate `encoded_` slug with
+single underscores. MQTT state and command topics keep the original spelling.
+
 Home Assistant entities subscribe directly to the generated Homie `state_topic`
 and publish directly to the generated Homie `command_topic`.
 

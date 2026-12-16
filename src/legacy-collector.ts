@@ -86,10 +86,32 @@ const normalizeLegacyDatatype = (value: string): HomieDatatype | undefined => {
     : undefined;
 };
 
+const propertyAttribute = (
+  name: string,
+  payload: string,
+): { key: keyof LegacyPropertyState; value: string | boolean | undefined } | undefined => {
+  switch (name) {
+    case "$name":
+      return { key: "name", value: normalizeOptionalString(payload) };
+    case "$datatype":
+      return { key: "datatype", value: normalizeLegacyDatatype(payload) };
+    case "$format":
+      return { key: "format", value: normalizeOptionalString(payload) };
+    case "$unit":
+      return { key: "unit", value: normalizeOptionalString(payload) };
+    case "$settable":
+      return { key: "settable", value: parseBoolean(payload) };
+    case "$retained":
+      return { key: "retained", value: parseBoolean(payload) };
+    default:
+      return undefined;
+  }
+};
+
 const propertyKey = (nodeId: string, propertyId: string): string => `${nodeId}/${propertyId}`;
 
-const ARRAY_NODE_ENTRY_PATTERN = /^([a-z0-9]+(?:-[a-z0-9]+)*)\[\]$/;
-const ARRAY_ELEMENT_TOPIC_PATTERN = /^([a-z0-9]+(?:-[a-z0-9]+)*)_(\d+)$/;
+const ARRAY_NODE_ENTRY_PATTERN = /^([a-z0-9-]+)\[\]$/;
+const ARRAY_ELEMENT_TOPIC_PATTERN = /^([a-z0-9-]+)_(\d+)$/;
 
 const parseArrayRange = (payload: string): { start: number; end: number } | undefined => {
   const range = /^(\d+)-(\d+)$/.exec(payload);
@@ -107,7 +129,7 @@ const getLegacyNodeListEntry = (
   value: string,
 ): { nodeId: string; isArray: boolean } | undefined => {
   const arrayMatch = ARRAY_NODE_ENTRY_PATTERN.exec(value);
-  if (arrayMatch) {
+  if (arrayMatch && HOMIE_ID_PATTERN.test(arrayMatch[1])) {
     return { nodeId: arrayMatch[1], isArray: true };
   }
 
@@ -123,6 +145,27 @@ export class LegacyHomieCollector {
 
   public removeDevice(baseTopic: string): boolean {
     return this.devices.delete(baseTopic);
+  }
+
+  /** A stat value changes its discovery only on first appearance or deletion. */
+  public hasStat(baseTopic: string, key: string): boolean {
+    return this.devices.get(baseTopic)?.stats.has(key) ?? false;
+  }
+
+  /** Only compare active metadata. The same value may restore a removed branch. */
+  public matchesMetadata(base: string, suffix: string[], payload: string): boolean {
+    const state = this.devices.get(base);
+    const value = normalizeOptionalString(payload);
+    if (!state || !value) return false;
+    const [nodeId, propertyId, attribute] = suffix;
+    if (suffix.length === 1) return nodeId === "$name" && state.name === value;
+    if (!state.nodes.has(nodeId)) return false;
+    const node = state.nodeState.get(nodeId);
+    if (suffix.length === 2) return propertyId === "$name" && node?.name === value;
+    if (suffix.length !== 3 || !node?.properties.has(propertyId)) return false;
+    const property = state.propertyState.get(propertyKey(nodeId, propertyId));
+    const field = propertyAttribute(attribute, value);
+    return field?.value !== undefined && property?.[field.key] === field.value;
   }
 
   public update(
@@ -255,7 +298,7 @@ export class LegacyHomieCollector {
   ): void {
     if (!attribute.startsWith("$")) return;
     const arrayElement = ARRAY_ELEMENT_TOPIC_PATTERN.exec(nodeId);
-    if (arrayElement && attribute === "$name") {
+    if (arrayElement && attribute === "$name" && HOMIE_ID_PATTERN.test(arrayElement[1])) {
       const baseNodeId = arrayElement[1];
       const index = Number(arrayElement[2]);
       const node = this.getOrCreateNode(state, baseNodeId);
@@ -294,7 +337,7 @@ export class LegacyHomieCollector {
             );
           }
         }
-        state.nodes.add(nodeId);
+        if (node.properties.size) state.nodes.add(nodeId);
         break;
       case "$array": {
         // Empty retained payload deletes the array range. Without a concrete range the
@@ -308,12 +351,12 @@ export class LegacyHomieCollector {
         if (range) {
           node.isArray = true;
           node.arrayRange = range;
+          state.nodes.add(nodeId);
         } else {
           warnings.push(
             `Ignored invalid legacy Homie array range '${payload}' for '${state.deviceId}/${nodeId}'.`,
           );
         }
-        state.nodes.add(nodeId);
         break;
       }
     }
@@ -335,43 +378,21 @@ export class LegacyHomieCollector {
     }
 
     const key = propertyKey(nodeId, propertyId);
-    const property = state.propertyState.get(key) ?? {};
-    switch (attribute) {
-      case "$name":
-        property.name = normalizeOptionalString(payload);
-        break;
-      case "$datatype":
-        // `$datatype` is required in Homie v4. If it disappears, the property is no
-        // longer publishable and any previous HA discovery must be cleaned up upstream.
-        if (payload === "") {
-          property.datatype = undefined;
-        } else {
-          property.datatype = normalizeLegacyDatatype(payload);
-        }
-        if (payload !== "" && !property.datatype) {
-          warnings.push(
-            `Ignored unsupported legacy Homie datatype '${payload}' for '${state.deviceId}/${nodeId}/${propertyId}'.`,
-          );
-        }
-        break;
-      case "$format":
-        property.format = normalizeOptionalString(payload);
-        break;
-      case "$settable":
-        property.settable = parseBoolean(payload);
-        break;
-      case "$retained":
-        property.retained = parseBoolean(payload);
-        break;
-      case "$unit":
-        property.unit = normalizeOptionalString(payload);
-        break;
-      default:
-        return;
+    const previous = state.propertyState.get(key);
+    const field = propertyAttribute(attribute, payload);
+    if (!field) return;
+    if (field.value === undefined) {
+      // A late tombstone may remove metadata, but never restore a branch
+      // already withdrawn by $nodes or $properties.
+      if (previous) delete previous[field.key];
+      if (field.key === "datatype" && payload !== "") {
+        warnings.push(
+          `Ignored unsupported legacy Homie datatype '${payload}' for '${state.deviceId}/${nodeId}/${propertyId}'.`,
+        );
+      }
+      return;
     }
-
-    // Only recognized metadata can reintroduce a removed property or node.
-    state.propertyState.set(key, property);
+    state.propertyState.set(key, { ...previous, [field.key]: field.value });
     this.getOrCreateNode(state, nodeId).properties.add(propertyId);
     state.nodes.add(nodeId);
   }

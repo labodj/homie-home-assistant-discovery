@@ -14,8 +14,8 @@ import type {
   PropertyDiscoveryOverride,
 } from "./types";
 import { validateDiscoveryOverrides } from "./overrides";
-import { isRecord, toObjectIdSegment } from "./utils";
-import { PACKAGE_VERSION } from "./version";
+import { homieObjectId, isRecord, toObjectIdSegment } from "./utils";
+import { version as PACKAGE_VERSION } from "../package.json";
 
 // Keep compiled patterns out of JSON and accept existing plain option objects.
 const compiledRules = Symbol("compiledRules");
@@ -424,7 +424,11 @@ export const getDeviceObjectId = (
   }
 
   const namespace = device.baseTopic.split("/").slice(0, -1).join("_");
-  return [options.idPrefix, namespace, device.deviceId].map(toObjectIdSegment).join("_");
+  return [
+    toObjectIdSegment(options.idPrefix),
+    toObjectIdSegment(namespace),
+    homieObjectId(device.deviceId),
+  ].join("_");
 };
 
 const buildHomeAssistantDevice = (
@@ -862,6 +866,13 @@ const applySensorMetadata = (
   }
 };
 
+// Entity IDs require a slug. Mark separator lengths in encoded IDs so that
+// collapsing "__" to "_" cannot merge "-" (hex__2d) with "hex-2d" (hex_2d).
+const defaultEntityId = (platform: HomeAssistantPlatform, id: string): string => {
+  if (!id.includes("__")) return `${platform}.${id}`;
+  return `${platform}.encoded_${id.replace(/_+/g, (separator) => "_" + separator.length)}`;
+};
+
 const buildPropertyComponent = (
   device: NormalizedHomieDevice,
   deviceObjectId: string,
@@ -880,11 +891,9 @@ const buildPropertyComponent = (
 
   const inferredObjectId = property.objectId
     ? [deviceObjectId, toObjectIdSegment(property.objectId)].join("_")
-    : [
-        deviceObjectId,
-        toObjectIdSegment(property.nodeId),
-        toObjectIdSegment(property.propertyId),
-      ].join("_");
+    : [deviceObjectId, homieObjectId(property.nodeId), homieObjectId(property.propertyId)].join(
+        "_",
+      );
   const entityObjectId = rawOverride?.objectId
     ? toObjectIdSegment(renderTemplate(rawOverride.objectId, preliminaryContext))
     : inferredObjectId;
@@ -897,7 +906,7 @@ const buildPropertyComponent = (
   const baseComponent = {
     name: buildEntityName(device, property, options, override, templateContext),
     unique_id: entityObjectId,
-    default_entity_id: override?.defaultEntityId ?? `${platform}.${entityObjectId}`,
+    default_entity_id: override?.defaultEntityId ?? defaultEntityId(platform, entityObjectId),
     state_topic: override?.stateTopic ?? property.stateTopic,
   };
 
@@ -1014,8 +1023,8 @@ const dedupeComponentEntries = (
           ...entry.config,
           unique_id: candidate,
           default_entity_id:
-            entry.config.default_entity_id === `${entry.platform}.${entry.id}`
-              ? `${entry.platform}.${candidate}`
+            entry.config.default_entity_id === defaultEntityId(entry.platform, entry.id)
+              ? defaultEntityId(entry.platform, candidate)
               : entry.config.default_entity_id,
         },
       };
@@ -1048,7 +1057,6 @@ const buildDeviceDiscoveryMessage = (
   haDevice: HomeAssistantDevice,
   options: ResolvedDiscoveryOptions,
   entries: ComponentEntry[],
-  removedComponents: Record<string, HomeAssistantPlatform> = {},
 ): DiscoveryMessage => {
   const payload: DeviceDiscoveryPayload = {
     device: haDevice,
@@ -1063,10 +1071,6 @@ const buildDeviceDiscoveryMessage = (
     qos: 1,
     components: Object.fromEntries(entries.map((entry) => [entry.id, entry.config])),
   };
-
-  for (const [componentId, platform] of Object.entries(removedComponents)) {
-    payload.components[componentId] = { platform };
-  }
 
   return {
     topic: `${options.discoveryPrefix}/device/${deviceObjectId}/config`,
@@ -1085,7 +1089,7 @@ const buildStateSensorMessage = (
   const payload: StateSensorPayload = {
     name: "Homie State",
     unique_id: componentId,
-    default_entity_id: `sensor.${componentId}`,
+    default_entity_id: defaultEntityId("sensor", componentId),
     state_topic: `${device.baseTopic}/$state`,
     icon: "mdi:state-machine",
     entity_category: "diagnostic",
@@ -1103,10 +1107,36 @@ const buildStateSensorMessage = (
 const buildSignature = (messages: DiscoveryMessage[]): string =>
   JSON.stringify(messages.map((message) => ({ topic: message.topic, payload: message.payload })));
 
+// The first message is device discovery. HA removes a component when it receives
+// only its old platform. This applies both to a normal edit and to rollback of a
+// partially acknowledged edit. Never keep this transition in the stable signature.
+const withRemovals = (
+  messages: DiscoveryMessage[],
+  previous: Record<string, HomeAssistantPlatform> | undefined,
+  current: Record<string, HomeAssistantPlatform>,
+): DiscoveryMessage[] => {
+  if (!previous) return messages;
+  const removed = Object.entries(findRemovedComponents(previous, current));
+  if (!removed.length) return messages;
+  const device = messages[0];
+  const payload = device.payload as unknown as DeviceDiscoveryPayload;
+  const components = { ...payload.components };
+  for (const [id, platform] of removed) components[id] = { platform };
+  return [{ ...device, payload: { ...payload, components } }, ...messages];
+};
+
 // The signature already holds the stable MQTT payloads. Rebuild independent objects only on replay.
-export const restoreDiscoveryMessages = (signature: string): DiscoveryMessage[] => {
+export const restoreDiscoveryMessages = (
+  signature: string,
+  partial?: Record<string, HomeAssistantPlatform>,
+  committed: Record<string, HomeAssistantPlatform> = {},
+): DiscoveryMessage[] => {
   const messages = JSON.parse(signature) as Pick<DiscoveryMessage, "topic" | "payload">[];
-  return messages.map(({ topic, payload }) => ({ topic, payload, ...DISCOVERY_DELIVERY }));
+  return withRemovals(
+    messages.map(({ topic, payload }) => ({ topic, payload, ...DISCOVERY_DELIVERY })),
+    partial,
+    committed,
+  );
 };
 
 const isNonEmptyString = (value: unknown): value is string =>
@@ -1327,35 +1357,15 @@ export const buildDiscoveryMessages = (
     options.includeStateSensor ? [`${deviceObjectId}_homie_state`] : [],
   );
   const componentPlatforms = toComponentPlatformMap(entries);
-  const removedComponents = findRemovedComponents(lastComponentPlatforms, componentPlatforms);
-
-  const messages: DiscoveryMessage[] = [];
-  if (Object.keys(removedComponents).length > 0) {
-    // HA device discovery removes components when the component id is present with only
-    // its platform. Send this transitional payload before the final current payload.
-    messages.push(
-      buildDeviceDiscoveryMessage(
-        device,
-        deviceObjectId,
-        haDevice,
-        options,
-        entries,
-        removedComponents,
-      ),
-    );
-  }
-
-  messages.push(buildDeviceDiscoveryMessage(device, deviceObjectId, haDevice, options, entries));
+  const stableMessages = [
+    buildDeviceDiscoveryMessage(device, deviceObjectId, haDevice, options, entries),
+  ];
   if (options.includeStateSensor) {
-    messages.push(buildStateSensorMessage(device, deviceObjectId, haDevice, options));
+    stableMessages.push(buildStateSensorMessage(device, deviceObjectId, haDevice, options));
   }
-
-  const stableMessages = Array.from(
-    new Map(messages.map((message) => [message.topic, message])).values(),
-  );
 
   return {
-    messages,
+    messages: withRemovals(stableMessages, lastComponentPlatforms, componentPlatforms),
     stableMessages,
     componentPlatforms,
     signature: buildSignature(stableMessages),

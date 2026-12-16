@@ -766,52 +766,23 @@ describe("golden Homie discovery fixtures", () => {
     },
   );
 
-  it("cleans discovery when a legacy Homie property list is retained-deleted", () => {
-    const bridge = new HomieHaDiscoveryBridge();
-    publish(bridge, [
-      ["homie/weather/$homie", "4.0.0"],
-      ["homie/weather/$nodes", "sensor"],
-      ["homie/weather/sensor/$properties", "temperature"],
-      ["homie/weather/sensor/temperature/$datatype", "float"],
-    ]);
-
-    const messages = publish(bridge, [["homie/weather/sensor/$properties", ""]]);
-
-    expectCleanupMessages(messages, "homie_homie_weather");
-  });
-
-  it("cleans discovery when a legacy Homie node list is retained-deleted", () => {
-    const bridge = new HomieHaDiscoveryBridge();
-    publish(bridge, [
-      ["homie/weather/$homie", "4.0.0"],
-      ["homie/weather/$nodes", "sensor"],
-      ["homie/weather/sensor/$properties", "temperature"],
-      ["homie/weather/sensor/temperature/$datatype", "float"],
-    ]);
-
-    const messages = publish(bridge, [["homie/weather/$nodes", ""]]);
-
-    expectCleanupMessages(messages, "homie_homie_weather");
-  });
-
-  it("cleans discovery without warnings when a required legacy Homie datatype is retained-deleted", () => {
-    const bridge = new HomieHaDiscoveryBridge();
-    publish(bridge, [
-      ["homie/weather/$homie", "4.0.0"],
-      ["homie/weather/$nodes", "sensor"],
-      ["homie/weather/sensor/$properties", "temperature"],
-      ["homie/weather/sensor/temperature/$datatype", "float"],
-    ]);
-
-    const result = bridge.ingest({
-      topic: "homie/weather/sensor/temperature/$datatype",
-      payload: "",
-      retain: true,
-    });
-
-    expect(result.warnings).toEqual([]);
-    expectCleanupMessages(result.messages, "homie_homie_weather");
-  });
+  it.each(["$nodes", "sensor/$properties", "sensor/temperature/$datatype"])(
+    "cleans discovery once when legacy %s is retained-deleted",
+    (suffix) => {
+      const bridge = new HomieHaDiscoveryBridge();
+      publish(bridge, [
+        ["homie/weather/$homie", "4.0.0"],
+        ["homie/weather/$nodes", "sensor"],
+        ["homie/weather/sensor/$properties", "temperature"],
+        ["homie/weather/sensor/temperature/$datatype", "float"],
+      ]);
+      const removal = { topic: `homie/weather/${suffix}`, payload: "", retain: true };
+      const result = bridge.ingest(removal);
+      expect(result.warnings).toEqual([]);
+      expectCleanupMessages(result.messages, "homie_homie_weather");
+      expect(bridge.ingest(removal).messages).toEqual([]);
+    },
+  );
 
   it("cleans discovery when a required legacy Homie datatype becomes unsupported", () => {
     const bridge = new HomieHaDiscoveryBridge();
