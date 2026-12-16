@@ -572,6 +572,28 @@ describe("HomieHaDiscoveryBridge", () => {
     );
   });
 
+  it("keeps OTA status textual across numeric codes, progress and errors", () => {
+    const bridge = new HomieHaDiscoveryBridge({ includeAttributeDiagnostics: true });
+    const topic = "homie/5/kitchen/$implementation/ota/status";
+    bridge.ingest({
+      topic: "homie/5/kitchen/$description",
+      payload: buildDescription({ state: { datatype: "boolean" } }),
+      retain: true,
+    });
+
+    const result = bridge.ingest({ topic, payload: "200", retain: true });
+    const discovery = result.messages[0]?.payload as {
+      components: Record<string, Record<string, unknown>>;
+    };
+    const status = Object.values(discovery.components).find((c) => c.state_topic === topic);
+    expect(status).toMatchObject({ platform: "sensor", entity_category: "diagnostic" });
+    expect(status).not.toHaveProperty("state_class");
+
+    for (const payload of ["206 120/600", "400 INVALID", "200"]) {
+      expect(bridge.ingest({ topic, payload, retain: true }).messages).toEqual([]);
+    }
+  });
+
   it("does not expose implementation command topics as diagnostics", () => {
     const bridge = new HomieHaDiscoveryBridge({
       overrides: {

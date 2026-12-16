@@ -364,27 +364,22 @@ raw JSON strings to the Homie `/set` topic.
 
 ## V5 Attribute Diagnostics
 
-When attribute diagnostics are enabled, observed Homie v5 attribute topics are
-exposed as diagnostic entities without hard-coding any extension family.
+With attribute diagnostics enabled, the bridge uses the Homie v5 attributes
+it receives to create diagnostic entities. Known attributes can supply extra
+information or a fixed data type.
 
-Examples:
+- `$fw/version` supplies the firmware version.
+- `$stats/uptime` reports a duration in seconds.
+- `$implementation/ota/enabled` can appear as a binary sensor.
+- `$implementation/ota/status` stays a text sensor. The same topic carries
+  status codes such as `200` and progress updates such as `206 120/600`.
 
-- `$fw/version` can enrich device firmware metadata;
-- `$stats/uptime` can become a duration diagnostic sensor;
-- `$implementation/ota/enabled` can become a diagnostic binary sensor;
-- unknown `$vendor/...` attributes can still become plain diagnostic sensors.
+The bridge handles `$state` and `$description` separately. It skips `$log`,
+`$alert`, the bare `$stats` index and command topics such as
+`$implementation/reset`, `$implementation/ota/firmware/<checksum>` and `*/set`.
 
-Core operational attributes are not exposed as diagnostics:
-
-- `$state` drives availability;
-- `$description` drives discovery;
-- `$log` is a non-retained logging stream;
-- `$alert` is user-facing alert behavior;
-- bare `$stats` is only an index for concrete `$stats/*` values.
-- `$implementation/reset`, `$implementation/ota/firmware/<checksum>` and `*/set`
-  are command topics, not device attributes.
-
-The mapper derives conservative payload metadata:
+For attributes without a known type, including vendor extensions, the bridge
+infers a default from the payload.
 
 | Observed payload          | Platform        | Notes                              |
 | ------------------------- | --------------- | ---------------------------------- |

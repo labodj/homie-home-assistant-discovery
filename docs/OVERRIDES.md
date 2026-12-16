@@ -444,8 +444,9 @@ entity ID, for example `light.old_kitchen_light`.
 Observed Homie v5 `$...` attributes are matched under a synthetic
 `diagnostics` node. For example:
 
-- `$stats/uptime` matches `diagnostics/stats-uptime`;
+- `$stats/uptime` matches `diagnostics/stats-uptime`.
 - `$implementation/ota/enabled` matches `diagnostics/implementation-ota-enabled`.
+- `$implementation/ota/status` matches `diagnostics/implementation-ota-status`.
 
 Use exact property overrides to rename, disable or refine those diagnostics:
 

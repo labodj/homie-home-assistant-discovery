@@ -162,7 +162,14 @@ const KNOWN_DIAGNOSTIC_METADATA: Record<
   Partial<
     Pick<
       NormalizedHomieProperty,
-      "deviceClass" | "icon" | "objectId" | "propertyName" | "stateClass" | "unit" | "valueTemplate"
+      | "datatype"
+      | "deviceClass"
+      | "icon"
+      | "objectId"
+      | "propertyName"
+      | "stateClass"
+      | "unit"
+      | "valueTemplate"
     >
   >
 > = {
@@ -272,6 +279,8 @@ const KNOWN_DIAGNOSTIC_METADATA: Record<
     valueTemplate: "{{ 'configured' }}",
   },
   "$implementation/ota/status": {
+    // A code such as "200" can be followed by progress such as "206 120/600".
+    datatype: "string",
     propertyName: "OTA Status",
     objectId: "ota_status",
     icon: "mdi:update",
@@ -719,7 +728,7 @@ export class HomieHaDiscoveryBridge {
       return hadAttribute;
     }
 
-    const datatype = inferAttributeDatatype(payload);
+    const datatype = KNOWN_DIAGNOSTIC_METADATA[key]?.datatype ?? inferAttributeDatatype(payload);
     if (
       state.attributes.get(key)?.datatype === datatype &&
       (!metadataKey || state.deviceMetadata[metadataKey] === payload.trim())

@@ -1,31 +1,23 @@
 # Homie Home Assistant Discovery
 
-[![npm](https://img.shields.io/npm/v/homie-home-assistant-discovery.svg)](https://www.npmjs.com/package/homie-home-assistant-discovery)
-[![npm downloads](https://img.shields.io/npm/dm/homie-home-assistant-discovery.svg)](https://www.npmjs.com/package/homie-home-assistant-discovery)
-[![CI](https://github.com/labodj/homie-home-assistant-discovery/actions/workflows/ci.yaml/badge.svg?branch=main)](https://github.com/labodj/homie-home-assistant-discovery/actions/workflows/ci.yaml)
-[![Node.js](https://img.shields.io/node/v/homie-home-assistant-discovery.svg)](https://www.npmjs.com/package/homie-home-assistant-discovery)
-[![Latest Release](https://img.shields.io/github/v/release/labodj/homie-home-assistant-discovery?display_name=tag&sort=semver)](https://github.com/labodj/homie-home-assistant-discovery/releases/latest)
-[![License](https://img.shields.io/github/license/labodj/homie-home-assistant-discovery.svg)](https://github.com/labodj/homie-home-assistant-discovery/blob/main/LICENSE)
+This package helps **Home Assistant** discover devices that use **Homie**.
+A temperature sensor, for example, can appear with its name and unit as soon
+as it reports what it measures.
 
-[![works with MQTT Homie](https://homieiot.github.io/img/works-with-homie.svg "works with MQTT Homie")](https://homieiot.github.io/)
+[Homie](https://homieiot.github.io/) describes devices over MQTT. Run this
+package as a service or use it in your app to turn Homie 3, 4 and 5 descriptions
+into Home Assistant setup messages.
 
-Use this package to publish Home Assistant MQTT discovery for Homie MQTT
-devices.
+**[Run the service](#run-the-service)** ·
+[Use the library offline](#try-it-in-code) ·
+[Use Node-RED](#node-red)
 
-Homie already describes devices, nodes and properties on MQTT. Home Assistant
-already knows how to discover MQTT entities. This package connects those
-conventions: it listens to Homie metadata, builds stable Home Assistant
-discovery payloads and publishes them as retained MQTT configuration messages.
+## Run the Service
 
-You can run it as a standalone service, embed it in your own JavaScript or
-TypeScript application, or use the separate Node-RED package if you prefer
-visual MQTT wiring.
-
-## Pick Your Path
-
-Install [Node.js LTS](https://nodejs.org/en/download) with npm. You need a broker receiving metadata from a Homie
-device. Connect the [Home Assistant MQTT integration](https://www.home-assistant.io/integrations/mqtt/)
-to that broker and enable discovery. If the broker runs on this computer, start the discovery service with:
+Install [Node.js LTS](https://nodejs.org/en/download) with npm. Your MQTT broker
+is the service that receives messages from Homie devices. Connect the
+[Home Assistant MQTT integration](https://www.home-assistant.io/integrations/mqtt/)
+to that broker and enable discovery. If the broker runs on this computer, run
 
 ```bash
 npx homie-home-assistant-discovery --broker mqtt://localhost:1883
@@ -47,10 +39,14 @@ npm install -g homie-home-assistant-discovery
 npx homie-home-assistant-discovery --broker mqtt://192.168.1.10:1883
 ```
 
-If you want the mapper inside your own code, use `HomieHaDiscoveryBridge`.
-It accepts MQTT-like messages and returns MQTT messages ready to publish.
+## Try It in Code
 
-```ts
+Install the library with `npm install homie-home-assistant-discovery`.
+Save the example as `kitchen.mjs` and run `node kitchen.mjs`. It feeds a
+kitchen light description to `HomieHaDiscoveryBridge` and prints the discovery
+topics without connecting to a broker.
+
+```js
 import { HomieHaDiscoveryBridge } from "homie-home-assistant-discovery";
 
 const bridge = new HomieHaDiscoveryBridge();
@@ -78,7 +74,6 @@ for (const message of result.messages) {
 }
 ```
 
-This example runs without a broker and prints the generated discovery topics.
 In a service, publish each returned message with its payload, QoS and retain flag.
 
 ## What It Does Automatically
@@ -163,6 +158,15 @@ device metadata and do not want observed v5 `$...` attributes exposed as
 diagnostic entities.
 
 ## Documentation
+
+[![works with MQTT Homie](https://homieiot.github.io/img/works-with-homie.svg "works with MQTT Homie")](https://homieiot.github.io/)
+
+[![npm](https://img.shields.io/npm/v/homie-home-assistant-discovery.svg)](https://www.npmjs.com/package/homie-home-assistant-discovery)
+[![npm downloads](https://img.shields.io/npm/dm/homie-home-assistant-discovery.svg)](https://www.npmjs.com/package/homie-home-assistant-discovery)
+[![CI](https://github.com/labodj/homie-home-assistant-discovery/actions/workflows/ci.yaml/badge.svg?branch=main)](https://github.com/labodj/homie-home-assistant-discovery/actions/workflows/ci.yaml)
+[![Node.js](https://img.shields.io/node/v/homie-home-assistant-discovery.svg)](https://www.npmjs.com/package/homie-home-assistant-discovery)
+[![Latest Release](https://img.shields.io/github/v/release/labodj/homie-home-assistant-discovery?display_name=tag&sort=semver)](https://github.com/labodj/homie-home-assistant-discovery/releases/latest)
+[![License](https://img.shields.io/github/license/labodj/homie-home-assistant-discovery.svg)](https://github.com/labodj/homie-home-assistant-discovery/blob/main/LICENSE)
 
 The full documentation map lives in
 [DOCS.md](https://github.com/labodj/homie-home-assistant-discovery/blob/main/DOCS.md).
