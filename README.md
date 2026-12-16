@@ -1,12 +1,38 @@
-# Homie Home Assistant Discovery
+<h1 align="center">Homie Home Assistant Discovery</h1>
 
-This package helps **Home Assistant** discover devices that use **Homie**.
-A temperature sensor, for example, can appear with its name and unit as soon
-as it reports what it measures.
+<p align="center">
+  <a href="https://homieiot.github.io/">
+    <img width="147" height="45" alt="Works with MQTT Homie" src="https://homieiot.github.io/img/works-with-homie.svg">
+  </a>
+</p>
 
-[Homie](https://homieiot.github.io/) describes devices over MQTT. Run this
-package as a service or use it in your app to turn Homie 3, 4 and 5 descriptions
-into Home Assistant setup messages.
+<p align="center">
+  <a href="https://www.npmjs.com/package/homie-home-assistant-discovery">
+    <img alt="npm" src="https://img.shields.io/npm/v/homie-home-assistant-discovery.svg">
+  </a>
+  <a href="https://www.npmjs.com/package/homie-home-assistant-discovery">
+    <img alt="npm downloads" src="https://img.shields.io/npm/dm/homie-home-assistant-discovery.svg">
+  </a>
+  <a href="https://github.com/labodj/homie-home-assistant-discovery/actions/workflows/ci.yaml">
+    <img alt="CI" src="https://github.com/labodj/homie-home-assistant-discovery/actions/workflows/ci.yaml/badge.svg?branch=main">
+  </a>
+  <a href="https://www.npmjs.com/package/homie-home-assistant-discovery">
+    <img alt="Node.js" src="https://img.shields.io/node/v/homie-home-assistant-discovery.svg">
+  </a>
+  <a href="https://github.com/labodj/homie-home-assistant-discovery/releases/latest">
+    <img alt="Latest Release" src="https://img.shields.io/github/v/release/labodj/homie-home-assistant-discovery?display_name=tag&amp;sort=semver">
+  </a>
+  <a href="https://github.com/labodj/homie-home-assistant-discovery/blob/main/LICENSE">
+    <img alt="License" src="https://img.shields.io/github/license/labodj/homie-home-assistant-discovery.svg">
+  </a>
+</p>
+
+**Let Home Assistant discover your Homie devices automatically.** A temperature
+sensor can appear with its name and unit as soon as the device describes itself.
+
+[Homie](https://homieiot.github.io/) is a way for devices to describe themselves
+over MQTT. Run this package as a service or use it in a Node.js app to turn Homie
+3, 4 and 5 descriptions into Home Assistant discovery messages.
 
 **[Run the service](#run-the-service)** ·
 [Use the library offline](#try-it-in-code) ·
@@ -158,15 +184,6 @@ device metadata and do not want observed v5 `$...` attributes exposed as
 diagnostic entities.
 
 ## Documentation
-
-[![works with MQTT Homie](https://homieiot.github.io/img/works-with-homie.svg "works with MQTT Homie")](https://homieiot.github.io/)
-
-[![npm](https://img.shields.io/npm/v/homie-home-assistant-discovery.svg)](https://www.npmjs.com/package/homie-home-assistant-discovery)
-[![npm downloads](https://img.shields.io/npm/dm/homie-home-assistant-discovery.svg)](https://www.npmjs.com/package/homie-home-assistant-discovery)
-[![CI](https://github.com/labodj/homie-home-assistant-discovery/actions/workflows/ci.yaml/badge.svg?branch=main)](https://github.com/labodj/homie-home-assistant-discovery/actions/workflows/ci.yaml)
-[![Node.js](https://img.shields.io/node/v/homie-home-assistant-discovery.svg)](https://www.npmjs.com/package/homie-home-assistant-discovery)
-[![Latest Release](https://img.shields.io/github/v/release/labodj/homie-home-assistant-discovery?display_name=tag&sort=semver)](https://github.com/labodj/homie-home-assistant-discovery/releases/latest)
-[![License](https://img.shields.io/github/license/labodj/homie-home-assistant-discovery.svg)](https://github.com/labodj/homie-home-assistant-discovery/blob/main/LICENSE)
 
 The full documentation map lives in
 [DOCS.md](https://github.com/labodj/homie-home-assistant-discovery/blob/main/DOCS.md).
