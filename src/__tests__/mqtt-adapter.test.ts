@@ -545,3 +545,35 @@ it("retries a failed removal when the same adapter is stopped and restarted", as
     await bridge.stop();
   }
 });
+
+it("commits legacy metadata and tombstones under a numeric root", async () => {
+  const fakeClient = new FakeMqttClient();
+  const bridge = new HomieHaDiscoveryMqttBridge({
+    brokerUrl: "mqtt://example.invalid",
+    clientFactory: () => Promise.resolve(fakeClient),
+    enabledVersions: [4],
+    legacyRoot: "homie/5",
+  });
+  await bridge.start();
+  try {
+    for (const [suffix, payload] of [
+      ["$nodes", "relay"],
+      ["relay/$properties", "power"],
+      ["relay/power/$datatype", "boolean"],
+      ["$homie", "4.0.0"],
+    ]) {
+      fakeClient.emitMessage("homie/5/desk/" + suffix, payload, { retain: true });
+    }
+    await bridge.flush();
+    const original = fakeClient.published.slice();
+    expect(bridge.getMetrics().commits).toBe(1);
+    expect(original.length).toBeGreaterThan(0);
+    fakeClient.emitMessage("homie/5/desk/$state", "", { retain: true });
+    await bridge.flush();
+    expect(fakeClient.published.slice(original.length)).toEqual(
+      original.map((message) => ({ ...message, payload: "" })),
+    );
+  } finally {
+    await bridge.stop();
+  }
+});

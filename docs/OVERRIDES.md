@@ -109,6 +109,14 @@ use templates. Unknown tokens are left unchanged.
 | `{entityObjectId}`  | Generated Home Assistant entity object ID. |
 | `{objectId}`        | Alias of `{entityObjectId}` for entities.  |
 
+Tokens expand once. Text in a device or node name is kept literally. Both
+`building/homie/lamp` (v3 or v4) and `building/homie/5/lamp` (v5) have root
+`building/homie`. When calling `getDeviceObjectId` or `buildCleanupMessages`
+directly, pass `majorVersion` for legacy devices. Their topic omits the version.
+
+To keep a specific device identity independent of its MQTT root, use literal
+identifiers and object IDs. Preview the rendered topics before applying a change.
+
 Example:
 
 ```json

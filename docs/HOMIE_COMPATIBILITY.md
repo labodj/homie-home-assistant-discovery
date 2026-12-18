@@ -152,7 +152,10 @@ The parser must not silently reinterpret a future major version as v5 or legacy
 metadata. Numeric future-major control topics such as
 `homie/6/<device>/$description` are ignored with a warning until a
 version-specific parser and compatibility matrix are added. Legacy devices with
-numeric IDs remain valid.
+numeric IDs remain valid. If a Homie 3 or 4 device uses ID `5` under the same
+root, or if its root ends in a version number such as `homie/5`, enable only
+versions 3 and 4 for that root. For a mixed installation, give Homie 5 a
+separate domain so that the retained device metadata is unambiguous.
 
 ## Empty Payload Semantics
 

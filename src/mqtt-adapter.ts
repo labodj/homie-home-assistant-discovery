@@ -294,9 +294,10 @@ export class HomieHaDiscoveryMqttBridge {
   }
 
   private async handleMessage(input: MqttMessageInput): Promise<void> {
-    const parsedTopic = parseHomieTopic(input.topic, {
+    const parsedTopic = parseHomieTopic(input.topic.trim(), {
       homieDomain: this.homieDomain,
       legacyRoot: this.legacyRoot,
+      enableV5: this.options.enabledVersions?.includes(5),
     });
     const affectedBaseTopic = parsedTopic?.baseTopic;
     const result = this.discoveryBridge.ingest(input);

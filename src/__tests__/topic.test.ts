@@ -72,3 +72,10 @@ describe("Homie topic parser", () => {
     ).toBeNull();
   });
 });
+
+it("keeps future versions distinct from an explicitly named legacy root", () => {
+  const options = { homieDomain: "home", legacyRoot: "home/6", enableV5: false };
+  expect(parseHomieTopic("home/6/room/$state", options)?.kind).toBe("legacy");
+  expect(parseHomieTopic("home/6/room/$description", options)?.kind).toBe("unsupported-version");
+  expect(parseHomieTopic("home/7/room/$state", options)?.kind).toBe("unsupported-version");
+});

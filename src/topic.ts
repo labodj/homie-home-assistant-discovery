@@ -27,6 +27,7 @@ export type ParsedHomieTopic =
 export interface TopicParseOptions {
   homieDomain: string;
   legacyRoot: string;
+  enableV5?: boolean;
 }
 
 export const parseMajorVersion = (payload: string): HomieMajorVersion | null => {
@@ -44,49 +45,38 @@ export const parseMajorVersion = (payload: string): HomieMajorVersion | null => 
 
 export const parseHomieTopic = (
   topic: string,
-  { homieDomain, legacyRoot }: TopicParseOptions,
+  { homieDomain, legacyRoot, enableV5 = true }: TopicParseOptions,
 ): ParsedHomieTopic | null => {
   const segments = topic.split("/");
   if (segments.some((segment) => segment.length === 0)) {
     return null;
   }
 
-  const homieDomainSegments = homieDomain.split("/");
-  if (
-    segments.length >= homieDomainSegments.length + 3 &&
-    startsWithSegments(segments, homieDomainSegments) &&
-    segments[homieDomainSegments.length] === "5"
-  ) {
-    const deviceSegmentIndex = homieDomainSegments.length + 1;
-    return {
-      kind: "v5",
-      domain: homieDomain,
-      deviceId: segments[deviceSegmentIndex],
-      baseTopic: segments.slice(0, deviceSegmentIndex + 1).join("/"),
-      suffix: segments.slice(deviceSegmentIndex + 1),
-    };
-  }
-
-  const possibleVersionSegment = segments[homieDomainSegments.length];
-  const possibleVersionedDeviceSegmentIndex = homieDomainSegments.length + 1;
-  const possibleVersionedSuffix = segments.slice(possibleVersionedDeviceSegmentIndex + 1);
-  const isFutureVersionControlTopic =
-    possibleVersionedSuffix.length === 1 &&
-    (possibleVersionedSuffix[0] === "$description" || possibleVersionedSuffix[0] === "$state");
-  if (
-    segments.length >= homieDomainSegments.length + 3 &&
-    startsWithSegments(segments, homieDomainSegments) &&
-    /^\d+$/.test(possibleVersionSegment) &&
-    isFutureVersionControlTopic
-  ) {
-    return {
-      kind: "unsupported-version",
-      domain: homieDomain,
-      majorVersion: possibleVersionSegment,
-      deviceId: segments[possibleVersionedDeviceSegmentIndex],
-      baseTopic: segments.slice(0, possibleVersionedDeviceSegmentIndex + 1).join("/"),
-      suffix: possibleVersionedSuffix,
-    };
+  const domain = homieDomain.split("/");
+  const versionIndex = domain.length;
+  if (segments.length >= versionIndex + 3 && startsWithSegments(segments, domain)) {
+    const majorVersion = segments[versionIndex];
+    const deviceId = segments[versionIndex + 1];
+    const suffix = segments.slice(versionIndex + 2);
+    // A numeric v3/v4 root owns its own $state, including removal messages.
+    // With a shared root, "5" can be a device ID when v5 is disabled.
+    const explicitRoot = legacyRoot === `${homieDomain}/${majorVersion}`;
+    const versionControl =
+      suffix.length === 1 &&
+      (suffix[0] === "$description" || (suffix[0] === "$state" && !explicitRoot));
+    if ((majorVersion === "5" && enableV5) || (versionControl && /^\d+$/.test(majorVersion))) {
+      const baseTopic = segments.slice(0, versionIndex + 2).join("/");
+      return majorVersion === "5"
+        ? { kind: "v5", domain: homieDomain, deviceId, baseTopic, suffix }
+        : {
+            kind: "unsupported-version",
+            domain: homieDomain,
+            majorVersion,
+            deviceId,
+            baseTopic,
+            suffix,
+          };
+    }
   }
 
   const legacyRootSegments = legacyRoot.split("/");

@@ -1,9 +1,10 @@
 import {
-  buildCleanupMessages,
   buildDiscoveryMessages,
+  cleanupTopics,
   restoreDiscoveryMessages,
   validateDiscoveryMessage,
   resolveDiscoveryOptions,
+  withRemovals,
 } from "./ha-discovery";
 import { LegacyHomieCollector } from "./legacy-collector";
 import { parseHomieV5Description } from "./homie-v5";
@@ -21,9 +22,12 @@ import type {
 } from "./types";
 import { HOMIE_ID_PATTERN, HOMIE_V5_ID_PATTERN, payloadToString, toObjectIdSegment } from "./utils";
 
+type ComponentPlatforms = Record<string, HomeAssistantPlatform>;
+
 interface DevicePublicationState {
-  device: Pick<NormalizedHomieDevice, "baseTopic" | "deviceId">;
-  lastComponentPlatforms?: Record<string, HomeAssistantPlatform>;
+  deviceId: string;
+  topics: string[];
+  lastComponentPlatforms: ComponentPlatforms;
   lastSignature: string;
 }
 
@@ -370,9 +374,8 @@ export class HomieHaDiscoveryBridge {
   private readonly partial = new Map<
     string,
     {
-      device: DevicePublicationState["device"];
-      topics: Set<string>;
-      platforms?: Record<string, HomeAssistantPlatform>;
+      deviceId: string;
+      topics: Map<string, ComponentPlatforms | undefined>;
     }
   >();
   // A discarded delete may have cleared only part of a retained batch. Keep
@@ -424,18 +427,19 @@ export class HomieHaDiscoveryBridge {
       const pending = this.pendingPublications.get(topic);
       if (pending) {
         if (publishedTopics.length && pending.nextState) {
-          const { device, lastComponentPlatforms } = pending.nextState;
-          const allowed = buildCleanupMessages(device, this.options);
-          const topics = this.partial.get(topic)?.topics ?? new Set<string>();
-          for (const { topic: destination } of allowed) {
-            if (publishedTopics.includes(destination)) topics.add(destination);
+          const { deviceId, topics: allowed, lastComponentPlatforms } = pending.nextState;
+          const topics =
+            this.partial.get(topic)?.topics ?? new Map<string, ComponentPlatforms | undefined>();
+          // Only a validated publication can authorize a later retained delete.
+          for (const destination of allowed) {
+            if (publishedTopics.includes(destination)) {
+              topics.set(
+                destination,
+                destination === allowed[0] ? lastComponentPlatforms : undefined,
+              );
+            }
           }
-          if (topics.size) {
-            const platforms = publishedTopics.includes(allowed[0].topic)
-              ? lastComponentPlatforms
-              : this.partial.get(topic)?.platforms;
-            this.partial.set(topic, { device, topics, platforms });
-          }
+          if (topics.size) this.partial.set(topic, { deviceId, topics });
         }
         this.pendingPublications.delete(topic);
         this.retries.add(topic);
@@ -467,15 +471,17 @@ export class HomieHaDiscoveryBridge {
   }
 
   public reseed(): DiscoveryMessage[] {
-    return Array.from(this.publicationState.values()).flatMap((state) =>
-      this.withdrawals.has(state.device.baseTopic)
-        ? []
-        : restoreDiscoveryMessages(
-            state.lastSignature,
-            this.partial.get(state.device.baseTopic)?.platforms,
-            state.lastComponentPlatforms,
-          ),
-    );
+    return Array.from(this.publicationState).flatMap(([base, state]) => {
+      if (this.withdrawals.has(base)) return [];
+      return [
+        ...this.obsoleteTopics(base, state.topics),
+        ...restoreDiscoveryMessages(
+          state.lastSignature,
+          this.partial.get(base)?.topics.get(state.topics[0]),
+          state.lastComponentPlatforms,
+        ),
+      ];
+    });
   }
 
   /**
@@ -493,6 +499,7 @@ export class HomieHaDiscoveryBridge {
     const parsedTopic = parseHomieTopic(topic, {
       homieDomain: this.homieDomain,
       legacyRoot: this.legacyRoot,
+      enableV5: this.enabledVersions.has(5),
     });
 
     if (!parsedTopic) {
@@ -650,28 +657,26 @@ export class HomieHaDiscoveryBridge {
   /** Forget a single device and return retained cleanup messages when needed. */
   public removeDevice(baseTopic: string, deviceId: string): DiscoveryMessage[] {
     const published = this.publicationState.get(baseTopic) ?? this.partial.get(baseTopic);
-    if (published && published.device.deviceId !== deviceId) return [];
+    if (published && published.deviceId !== deviceId) return [];
     this.legacyCollector.removeDevice(baseTopic);
     this.v5Devices.delete(baseTopic);
     return this.withdrawDiscovery(baseTopic);
   }
 
+  // A custom object ID may change when a legacy device switches Homie versions.
+  // Use the actual topics reached by this process, including partial batches.
+  private obsoleteTopics(baseTopic: string, keep: string[] = []): DiscoveryMessage[] {
+    const topics = new Set(this.publicationState.get(baseTopic)?.topics);
+    for (const topic of this.partial.get(baseTopic)?.topics.keys() ?? []) topics.add(topic);
+    for (const topic of keep) topics.delete(topic);
+    return cleanupTopics(topics);
+  }
+
   private withdrawDiscovery(baseTopic: string): DiscoveryMessage[] {
-    const state = this.publicationState.get(baseTopic);
     this.pendingPublications.delete(baseTopic);
     this.retries.delete(baseTopic);
-    const partial = this.partial.get(baseTopic);
-    const device = state?.device ?? partial?.device;
-    if (!device) return [];
-    // Restrict cleanup to validated discovery destinations, even when a manual
-    // publisher supplies its own list of acknowledged topics.
-    const messages = buildCleanupMessages(device, this.options).filter(
-      (message) => state || partial?.topics.has(message.topic),
-    );
-    if (!messages.length) {
-      this.partial.delete(baseTopic);
-      return [];
-    }
+    const messages = this.obsoleteTopics(baseTopic);
+    if (!messages.length) return [];
 
     if (this.options.autoApply) {
       this.publicationState.delete(baseTopic);
@@ -790,11 +795,7 @@ export class HomieHaDiscoveryBridge {
 
   private publishDevice(device: NormalizedHomieDevice, result: IngestResult): DiscoveryMessage[] {
     const previous = this.publicationState.get(device.baseTopic);
-    const partial = this.partial.get(device.baseTopic)?.platforms;
-    const known = partial
-      ? { ...previous?.lastComponentPlatforms, ...partial }
-      : previous?.lastComponentPlatforms;
-    const built = buildDiscoveryMessages(device, this.options, known);
+    const built = buildDiscoveryMessages(device, this.options);
 
     // Even the same signature must repair a partial removal or failed restore.
     if (
@@ -808,12 +809,22 @@ export class HomieHaDiscoveryBridge {
       return [];
     }
 
+    const topics = built.stableMessages.map((message) => message.topic);
+    const committed =
+      previous?.topics[0] === topics[0] ? previous.lastComponentPlatforms : undefined;
+    const partial = this.partial.get(device.baseTopic)?.topics.get(topics[0]);
+    const known = partial ? { ...committed, ...partial } : committed;
+    const messages = [
+      ...this.obsoleteTopics(device.baseTopic, topics),
+      ...withRemovals(built.stableMessages, known, built.componentPlatforms),
+    ];
     const nextState: DevicePublicationState = {
-      device: { baseTopic: device.baseTopic, deviceId: device.deviceId },
+      deviceId: device.deviceId,
+      topics,
       lastComponentPlatforms: built.componentPlatforms,
       lastSignature: built.signature,
     };
-    const validationErrors = built.messages.flatMap((message) =>
+    const validationErrors = messages.flatMap((message) =>
       validateDiscoveryMessage(message).map(
         (error) =>
           `Invalid discovery message '${message.topic}' for '${device.baseTopic}': ${error}`,
@@ -830,7 +841,7 @@ export class HomieHaDiscoveryBridge {
     this.stagePublication(device.baseTopic, { nextState });
 
     result.logs.push(`Generated Home Assistant discovery for '${device.deviceId}'.`);
-    return built.messages;
+    return messages;
   }
 
   private stagePublication(baseTopic: string, candidate: PendingPublication): void {

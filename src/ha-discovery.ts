@@ -1,3 +1,13 @@
+import {
+  createDeviceTemplateContext,
+  createPropertyTemplateContext,
+  renderTemplate,
+  renderOptionalTemplate,
+  renderTemplateArray,
+  renderPropertyOverride,
+  type TemplateContext,
+  type TemplateDevice,
+} from "./discovery-templates";
 import { compileRules, matchRules } from "./discovery-rules";
 import type {
   DiscoveryMessage,
@@ -146,8 +156,6 @@ export interface DiscoveryBuildResult {
   signature: string;
 }
 
-type TemplateContext = Record<string, string | number | undefined>;
-
 const normalizeCommandableBooleanPlatform = (
   value: HomieHaDiscoveryOptions["defaultCommandableBooleanPlatform"],
 ): CommandableBooleanPlatformMode => {
@@ -202,117 +210,10 @@ export const resolveDiscoveryOptions = (
   };
 };
 
-const createDeviceTemplateContext = (
-  device: Pick<NormalizedHomieDevice, "baseTopic" | "deviceId"> & { majorVersion?: number },
-): TemplateContext => {
-  const topicParts = device.baseTopic.split("/");
-  const versionSegment = topicParts.at(-2);
-  const parsedMajorVersion = versionSegment ? Number.parseInt(versionSegment, 10) : undefined;
-  const root = topicParts.slice(0, -2).join("/");
-  return {
-    baseTopic: device.baseTopic,
-    deviceId: device.deviceId,
-    deviceIdUpper: device.deviceId.toUpperCase(),
-    majorVersion: device.majorVersion ?? parsedMajorVersion,
-    root,
-    rootSlug: toObjectIdSegment(root),
-  };
-};
-
 const resolveDeviceAvailabilityTopic = (
   device: Pick<NormalizedHomieDevice, "baseTopic" | "deviceId">,
   options: ResolvedDiscoveryOptions,
 ): string => renderTemplate(options.availability.topic, createDeviceTemplateContext(device));
-
-const createPropertyTemplateContext = (
-  device: NormalizedHomieDevice,
-  property: NormalizedHomieProperty,
-  extra: {
-    deviceObjectId?: string;
-    platform?: HomeAssistantPlatform;
-    entityObjectId?: string;
-  } = {},
-): TemplateContext => ({
-  ...createDeviceTemplateContext(device),
-  nodeId: property.nodeId,
-  nodeIdUpper: property.nodeId.toUpperCase(),
-  propertyId: property.propertyId,
-  propertyIdUpper: property.propertyId.toUpperCase(),
-  path: `${property.nodeId}/${property.propertyId}`,
-  nodeName: property.nodeName,
-  nodeType: property.nodeType,
-  propertyName: property.propertyName,
-  deviceObjectId: extra.deviceObjectId,
-  platform: extra.platform,
-  entityObjectId: extra.entityObjectId,
-  objectId: extra.entityObjectId,
-});
-
-// Templates deliberately use a small token language instead of executing user
-// expressions. Unknown tokens are left intact so future versions can add tokens
-// without making existing config files fail validation.
-const renderTemplate = (value: string, context: TemplateContext): string =>
-  value.replace(/\{([A-Za-z][A-Za-z0-9_]*)\}/g, (match, token: string) => {
-    const replacement = context[token];
-    return replacement === undefined ? match : String(replacement);
-  });
-
-const renderOptionalTemplate = (
-  value: string | undefined,
-  context: TemplateContext,
-): string | undefined => (value === undefined ? undefined : renderTemplate(value, context));
-
-const renderTemplateArray = (value: string[], context: TemplateContext): string[] =>
-  value.map((entry) => renderTemplate(entry, context));
-
-const renderJsonTemplates = (value: unknown, context: TemplateContext): unknown => {
-  if (typeof value === "string") {
-    return renderTemplate(value, context);
-  }
-  if (Array.isArray(value)) {
-    return value.map((entry) => renderJsonTemplates(entry, context));
-  }
-  if (value && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value).map(([key, entry]) => [key, renderJsonTemplates(entry, context)]),
-    );
-  }
-  return value;
-};
-
-// The `ha` escape hatch can contain nested Home Assistant MQTT fields such as
-// availability arrays. Rendering recursively lets compact fleet configs keep
-// those advanced fields deterministic without hard-coding every HA option.
-const renderPropertyOverride = (
-  override: PropertyDiscoveryOverride | undefined,
-  context: TemplateContext,
-): PropertyDiscoveryOverride | undefined => {
-  if (!override) {
-    return undefined;
-  }
-
-  return {
-    ...override,
-    name: renderOptionalTemplate(override.name, context),
-    objectId: renderOptionalTemplate(override.objectId, context),
-    defaultEntityId: renderOptionalTemplate(override.defaultEntityId, context),
-    icon: renderOptionalTemplate(override.icon, context),
-    deviceClass: renderOptionalTemplate(override.deviceClass, context),
-    unit: renderOptionalTemplate(override.unit, context),
-    valueTemplate: renderOptionalTemplate(override.valueTemplate, context),
-    jsonAttributesTopic: renderOptionalTemplate(override.jsonAttributesTopic, context),
-    jsonAttributesTemplate: renderOptionalTemplate(override.jsonAttributesTemplate, context),
-    stateTopic: renderOptionalTemplate(override.stateTopic, context),
-    commandTopic: renderOptionalTemplate(override.commandTopic, context),
-    payloadOn: renderOptionalTemplate(override.payloadOn, context),
-    payloadOff: renderOptionalTemplate(override.payloadOff, context),
-    entityPicture: renderOptionalTemplate(override.entityPicture, context),
-    options: override.options ? renderTemplateArray(override.options, context) : undefined,
-    ha: override.ha
-      ? (renderJsonTemplates(override.ha, context) as Record<string, unknown>)
-      : undefined,
-  };
-};
 
 const getExactDeviceOverride = (
   device: NormalizedHomieDevice,
@@ -413,7 +314,7 @@ const getPropertyOverride = (
 };
 
 export const getDeviceObjectId = (
-  device: Pick<NormalizedHomieDevice, "baseTopic" | "deviceId">,
+  device: TemplateDevice,
   options: Pick<ResolvedDiscoveryOptions, "idPrefix" | "overrides">,
 ): string => {
   const exactOverride =
@@ -660,7 +561,8 @@ const buildEntityName = (
   context: TemplateContext,
 ): string => {
   if (override?.name) {
-    return renderTemplate(override.name, context);
+    // renderPropertyOverride already expanded it. Names from MQTT are literal.
+    return override.name;
   }
 
   const deviceOverride = getDeviceOverride(device, options);
@@ -1110,7 +1012,7 @@ const buildSignature = (messages: DiscoveryMessage[]): string =>
 // The first message is device discovery. HA removes a component when it receives
 // only its old platform. This applies both to a normal edit and to rollback of a
 // partially acknowledged edit. Never keep this transition in the stable signature.
-const withRemovals = (
+export const withRemovals = (
   messages: DiscoveryMessage[],
   previous: Record<string, HomeAssistantPlatform> | undefined,
   current: Record<string, HomeAssistantPlatform>,
@@ -1372,26 +1274,17 @@ export const buildDiscoveryMessages = (
   };
 };
 
+export const cleanupTopics = (topics: Iterable<string>): DiscoveryMessage[] =>
+  Array.from(topics, (topic) => ({ topic, payload: "", ...DISCOVERY_DELIVERY }));
+
 export const buildCleanupMessages = (
-  device: Pick<NormalizedHomieDevice, "baseTopic" | "deviceId">,
+  device: TemplateDevice,
   options: ResolvedDiscoveryOptions,
 ): DiscoveryMessage[] => {
   const deviceObjectId = getDeviceObjectId(device, options);
-  const messages: DiscoveryMessage[] = [
-    {
-      topic: `${options.discoveryPrefix}/device/${deviceObjectId}/config`,
-      payload: "",
-      ...DISCOVERY_DELIVERY,
-    },
-  ];
-
+  const topics = [`${options.discoveryPrefix}/device/${deviceObjectId}/config`];
   if (options.includeStateSensor) {
-    messages.push({
-      topic: `${options.discoveryPrefix}/sensor/${deviceObjectId}_homie_state/config`,
-      payload: "",
-      ...DISCOVERY_DELIVERY,
-    });
+    topics.push(`${options.discoveryPrefix}/sensor/${deviceObjectId}_homie_state/config`);
   }
-
-  return messages;
+  return cleanupTopics(topics);
 };

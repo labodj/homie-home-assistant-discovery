@@ -439,11 +439,10 @@ Home Assistant requires the transition before the final payload to remove the
 old entities while preserving the rest of the device.
 
 Cleanup history is process-local. The bridge can remove components only when it
-observed their previous configuration during the current process lifetime. It
-cannot infer IDs left by an older release after a restart. In particular,
-`$implementation/ota/firmware/<checksum>` command topics are no longer mapped,
-but checksum entities created by older releases need a one-time manual broker or
-Home Assistant cleanup.
+observed their configuration during the current process lifetime. After a
+restart, check the broker and Home Assistant before removing orphaned entities.
+OTA command topics such as `$implementation/ota/firmware/<checksum>` are excluded
+from discovery.
 
 ## Non-Mapped Homie Topics
 
