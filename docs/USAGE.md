@@ -27,11 +27,15 @@ npx homie-home-assistant-discovery --broker mqtt://localhost:1883
 With the defaults, the bridge subscribes to Homie metadata under `homie/#` and
 publishes retained discovery messages under `homeassistant/`.
 
-If the configured legacy root does not also cover the v5 domain, the bridge adds
-the v5 subscriptions it needs. When attribute diagnostics are enabled, that v5
-subscription is intentionally broad enough to see extension-style `$...`
-attributes. Disable attribute diagnostics if you want the narrowest metadata
-subscriptions.
+With legacy and v5 devices enabled, one filter is enough when it covers both
+trees. A legacy root of `homie/5` covers the v5 devices in the `homie` domain.
+With attribute diagnostics enabled, `homie/5/+/#` also covers a more specific
+legacy root such as `homie/5/desk`. The bridge omits the redundant filter.
+
+Disabling attribute diagnostics narrows the v5 filters to `$description` and
+`$state`. A separate legacy subtree may still be necessary. If it overlaps
+these filters, some brokers can deliver the same message more than once.
+Choose separate roots for new installations.
 
 ```bash
 npx homie-home-assistant-discovery \

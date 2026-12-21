@@ -29,18 +29,23 @@ export const buildHomieMqttSubscriptions = ({
   const versions = getEnabledHomieVersions(enabledVersions);
   const topics = new Map<string, { qos: MqttQoS }>();
   const hasLegacy = versions.has(3) || versions.has(4);
-  const legacyCoversV5 = hasLegacy && topicPrefixCovers(legacyRoot, homieDomain);
+  const v5Root = `${homieDomain}/5`;
+  const legacyCoversV5 = hasLegacy && topicPrefixCovers(legacyRoot, v5Root);
+  // The + in /5/+/# also covers every more specific legacy subtree.
+  // Exact metadata filters never cover a whole subtree.
+  const v5CoversLegacy =
+    versions.has(5) && includeAttributeDiagnostics && legacyRoot.startsWith(`${v5Root}/`);
 
   if (versions.has(5) && !legacyCoversV5) {
     if (includeAttributeDiagnostics) {
-      topics.set(`${homieDomain}/5/+/#`, { qos });
+      topics.set(`${v5Root}/+/#`, { qos });
     } else {
-      topics.set(`${homieDomain}/5/+/$state`, { qos });
-      topics.set(`${homieDomain}/5/+/$description`, { qos });
+      topics.set(`${v5Root}/+/$state`, { qos });
+      topics.set(`${v5Root}/+/$description`, { qos });
     }
   }
 
-  if (hasLegacy) {
+  if (hasLegacy && !v5CoversLegacy) {
     topics.set(`${legacyRoot}/#`, { qos });
   }
 

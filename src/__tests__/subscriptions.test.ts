@@ -6,6 +6,9 @@ it.each([
   ["root", "root/sub", true],
   ["root/sub", "root", false],
   ["home", "home2", false],
+  ["homie/5", "homie", true],
+  ["site/room/5", "site/room", true],
+  ["homie/50", "homie", false],
 ] as const)(
   "deduplicates %s and %s for every version set and diagnostic mode",
   (legacyRoot, homieDomain, covers) => {
@@ -31,5 +34,23 @@ it.each([
         );
       }
     }
+  },
+);
+
+it.each(["homie/5/desk", "homie/5/desk/relay"])(
+  "drops a narrower legacy filter only when v5 covers all of %s",
+  (legacyRoot) => {
+    const options = { legacyRoot, qos: 2 as const };
+    expect(buildHomieMqttSubscriptions(options)).toEqual({ "homie/5/+/#": { qos: 2 } });
+    expect(buildHomieMqttSubscriptions({ ...options, enabledVersions: [4] })).toEqual({
+      [legacyRoot + "/#"]: { qos: 2 },
+    });
+    expect(buildHomieMqttSubscriptions({ ...options, includeAttributeDiagnostics: false })).toEqual(
+      {
+        [legacyRoot + "/#"]: { qos: 2 },
+        "homie/5/+/$description": { qos: 2 },
+        "homie/5/+/$state": { qos: 2 },
+      },
+    );
   },
 );
