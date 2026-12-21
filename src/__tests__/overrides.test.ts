@@ -104,67 +104,7 @@ describe("discovery override validation", () => {
   });
 
   it("accepts valid nested overrides", () => {
-    expect(
-      validateDiscoveryOverrides({
-        devices: {
-          "homie/5/kitchen": {
-            name: "Kitchen Board",
-            objectId: "acme_kitchen",
-            manufacturer: "Acme",
-            model: "Bridge",
-            identifiers: ["kitchen"],
-            viaDevice: "homie:root",
-            nodes: {
-              relay: {
-                name: "Relay",
-                properties: {
-                  state: {
-                    platform: "light",
-                    name: "Ceiling",
-                    defaultEntityId: "light.kitchen_ceiling",
-                    entityCategory: "diagnostic",
-                    stateClass: "measurement",
-                    jsonAttributesTopic: "homie/5/kitchen/relay/state/attrs",
-                    jsonAttributesTemplate: "{{ value_json.attrs | tojson }}",
-                    forceUpdate: true,
-                    enabledByDefault: false,
-                    entityPicture: "https://example.test/ceiling.png",
-                    expireAfter: 120,
-                    suggestedDisplayPrecision: 1,
-                    options: ["auto", "manual"],
-                    min: 0,
-                    max: 100,
-                    step: 5,
-                    ha: {
-                      availability: [
-                        {
-                          topic: "homie/5/kitchen/$state",
-                          payload_available: "ready",
-                        },
-                      ],
-                      optimistic: false,
-                    },
-                  },
-                },
-              },
-            },
-          },
-        },
-        rules: [
-          {
-            match: {
-              baseTopic: "homie/5/*",
-              datatype: "boolean",
-              settable: true,
-              path: ["lights/state", "fan/state"],
-            },
-            platform: "light",
-            payloadOn: "ON",
-            payloadOff: "OFF",
-          },
-        ],
-      }),
-    ).toEqual({
+    const expected = {
       devices: {
         "homie/5/kitchen": {
           name: "Kitchen Board",
@@ -222,7 +162,10 @@ describe("discovery override validation", () => {
           payloadOff: "OFF",
         },
       ],
-    });
+    };
+    const input = structuredClone(expected);
+    expect(validateDiscoveryOverrides(input)).toEqual(expected);
+    expect(input).toEqual(expected);
   });
 
   it("rejects malformed override roots and unknown fields", () => {
